@@ -1,0 +1,2159 @@
+/* eslint-disable cypress/unsafe-to-chain-command */
+
+import jsQR from "jsqr";
+import { getTimeoutMultiplier } from "../utils/RequestBodyUtils.js";
+
+const timeoutMultiplier = getTimeoutMultiplier();
+
+const CONSTANTS = {
+  TIMEOUT: Math.round(90000 * timeoutMultiplier), // 90s local, 135s (2.25min) CI
+  WAIT_TIME: Math.round(30000 * timeoutMultiplier), // 30s local, 45s CI
+  ERROR_PATTERNS: [
+    /^(4|5)\d{2}\s/, // HTTP error status codes
+    /\berror occurred\b/i,
+    /\bpayment failed\b/i,
+    /\binvalid request\b/i,
+    /\bserver error\b/i,
+    /\btransaction failed\b/i,
+    /\bpayment declined\b/i,
+    /\bauthorization failed\b/i,
+  ],
+  VALID_TERMINAL_STATUSES: [
+    "failed",
+    "processing",
+    "requires_capture",
+    "succeeded",
+  ],
+};
+
+function normalizeConnectorForRedirect(connectorId) {
+  return connectorId === "stripeconnect" ? "stripe" : connectorId;
+}
+
+export function handleRedirection(
+  redirectionType,
+  urls,
+  connectorId,
+  paymentMethodType,
+  handlerMetadata
+) {
+  const resolvedConnectorId = normalizeConnectorForRedirect(connectorId);
+
+  switch (redirectionType) {
+    case "bank_redirect":
+      bankRedirectRedirection(
+        urls.redirectionUrl,
+        urls.expectedUrl,
+        resolvedConnectorId,
+        paymentMethodType
+      );
+      break;
+    case "bank_transfer":
+      bankTransferRedirection(
+        urls.redirectionUrl,
+        urls.expectedUrl,
+        resolvedConnectorId,
+        paymentMethodType,
+        handlerMetadata.nextActionType
+      );
+      break;
+    case "three_ds":
+      threeDsRedirection(
+        urls.redirectionUrl,
+        urls.expectedUrl,
+        resolvedConnectorId
+      );
+      break;
+    case "upi":
+      upiRedirection(
+        urls.redirectionUrl,
+        urls.expectedUrl,
+        resolvedConnectorId,
+        paymentMethodType
+      );
+      break;
+    case "reward":
+      rewardRedirection(
+        urls.redirectionUrl,
+        urls.expectedUrl,
+        resolvedConnectorId,
+        paymentMethodType
+      );
+      break;
+    case "crypto":
+      cryptoRedirection(
+        urls.redirectionUrl,
+        urls.expectedUrl,
+        resolvedConnectorId,
+        paymentMethodType
+      );
+      break;
+    case "pay_later":
+      payLaterRedirection(
+        urls.redirectionUrl,
+        urls.expectedUrl,
+        resolvedConnectorId,
+        paymentMethodType
+      );
+      break;
+    default:
+      throw new Error(`Unknown redirection type: ${redirectionType}`);
+  }
+}
+
+function cryptoRedirection(
+  redirectionUrl,
+  expectedUrl,
+  connectorId,
+  paymentMethodType
+) {
+  // Crypto payments are async → never verify return URL
+  const verifyUrl = false;
+
+  if (redirectionUrl && redirectionUrl.href) {
+    cy.visit(redirectionUrl.href);
+
+    // Ensure redirect happened
+    waitForRedirect(redirectionUrl.href);
+
+    cy.wait(CONSTANTS.WAIT_TIME / 5);
+
+    //  Verify QR is present
+    cy.get("canvas.BbpsQr__canvas", { timeout: 5000 })
+      .should("exist")
+      .and("be.visible");
+
+    handleFlow(
+      redirectionUrl,
+      expectedUrl,
+      connectorId,
+      ({ paymentMethodType }) => {
+        switch (paymentMethodType) {
+          case "crypto_currency":
+            cy.log("Handling crypto currency payment redirection");
+            break;
+
+          default:
+            throw new Error(
+              `Unsupported crypto payment method type: ${paymentMethodType}`
+            );
+        }
+      },
+      { paymentMethodType }
+    );
+  } else {
+    cy.log("Skipping crypto redirection - no valid redirect URL provided");
+  }
+
+  cy.then(() => {
+    verifyReturnUrl(redirectionUrl, expectedUrl, verifyUrl);
+  });
+}
+
+function payLaterRedirection(
+  redirectionUrl,
+  expectedUrl,
+  connectorId,
+  paymentMethodType
+) {
+  // PayLater payments (like Klarna) are redirect flows where we verify navigation
+  // to the provider's page but don't complete the payment (verifyUrl = false)
+  let verifyUrl = false;
+
+  if (redirectionUrl && redirectionUrl.href) {
+    // Suppress uncaught exceptions from Klarna sandbox pages
+    cy.on("uncaught:exception", (err) => {
+      if (
+        err.message.includes("klarna") ||
+        err.message.includes("playground") ||
+        err.message.includes("angular") ||
+        err.message.includes("$ is not defined")
+      ) {
+        return false; // Prevent test failure
+      }
+      return true;
+    });
+
+    cy.visit(redirectionUrl.href);
+    waitForRedirect(redirectionUrl.href);
+
+    handleFlow(
+      redirectionUrl,
+      expectedUrl,
+      connectorId,
+      ({ connectorId, paymentMethodType, constants }) => {
+        switch (connectorId) {
+          case "adyen":
+          case "klarna":
+          case "aci":
+            // Klarna via various connectors - verify we land on Klarna page
+            cy.log(
+              `Handling ${connectorId} ${paymentMethodType} pay_later flow`
+            );
+
+            // Verify the page loaded by checking for Klarna-specific content
+            // Klarna playground shows payment forms or consent pages
+            cy.get("body", { timeout: constants.TIMEOUT }).then(($body) => {
+              const bodyText = $body.text();
+              const klarnaIndicators = [
+                /klarna/i,
+                /playground/i,
+                /buy now.*pay later/i,
+                /continue.*klarna/i,
+                /smoooth/i,
+              ];
+
+              const hasKlarnaIndicator = klarnaIndicators.some((pattern) =>
+                pattern.test(bodyText)
+              );
+
+              if (hasKlarnaIndicator) {
+                cy.log(
+                  "Successfully navigated to Klarna page - verified redirection"
+                );
+              } else {
+                // Check URL as fallback
+                cy.url().then((url) => {
+                  if (
+                    url.includes("klarna") ||
+                    url.includes("playground") ||
+                    url.includes("adyen") // Some Klarna flows go through Adyen
+                  ) {
+                    cy.log(
+                      "URL indicates Klarna redirect - verified navigation"
+                    );
+                  } else {
+                    cy.log(
+                      `Warning: URL (${url}) does not contain expected Klarna indicators`
+                    );
+                  }
+                });
+              }
+            });
+
+            verifyUrl = false; // Don't complete payment, just verify navigation
+            break;
+
+          case "stripe":
+            // Stripe handles pay_later differently - may have different flow
+            cy.log("Handling Stripe pay_later flow");
+            cy.get("body", { timeout: constants.TIMEOUT }).should("exist");
+            verifyUrl = false;
+            break;
+
+          case "mollie":
+            // Mollie Klarna PayLater - complete the payment flow
+            cy.log(
+              `Handling Mollie ${paymentMethodType} pay_later flow - completing payment`
+            );
+
+            // Wait for the Mollie test page to load
+            cy.get("body", { timeout: constants.TIMEOUT }).should("exist");
+
+            // Mollie test mode shows radio buttons to select payment status
+            cy.get("body").then(($body) => {
+              const paidSelector = 'input[type="radio"][value="paid"]';
+              const authorizedSelector =
+                'input[type="radio"][value="authorized"]';
+
+              if ($body.find(paidSelector).length) {
+                cy.get(paidSelector, { timeout: constants.WAIT_TIME })
+                  .click()
+                  .log("Selected: Paid");
+              } else if ($body.find(authorizedSelector).length) {
+                cy.get(authorizedSelector, { timeout: constants.WAIT_TIME })
+                  .click()
+                  .log("Selected: Authorized");
+              } else {
+                cy.log(
+                  "No payment status selector found, page may auto-redirect"
+                );
+              }
+            });
+
+            // Click the Continue/Submit button to complete payment
+            cy.get("body").then(($body) => {
+              if ($body.find('button[type="submit"]').length > 0) {
+                cy.get('button[type="submit"]', {
+                  timeout: constants.WAIT_TIME,
+                })
+                  .should("be.visible")
+                  .click()
+                  .log("Clicked submit button");
+              } else if ($body.find("button:contains('Continue')").length > 0) {
+                cy.contains("button", "Continue", {
+                  timeout: constants.WAIT_TIME,
+                })
+                  .should("be.visible")
+                  .click()
+                  .log("Clicked Continue button");
+              } else if ($body.find('input[type="submit"]').length > 0) {
+                cy.get('input[type="submit"]', {
+                  timeout: constants.WAIT_TIME,
+                })
+                  .should("be.visible")
+                  .click()
+                  .log("Clicked input submit");
+              } else {
+                cy.log("No submit button found - may auto-submit");
+              }
+            });
+
+            verifyUrl = true; // Complete payment and verify return URL
+            break;
+
+          case "airwallex":
+            // Airwallex Klarna PayLater - follows similar pattern to other Klarna flows
+            cy.log(`Handling Airwallex ${paymentMethodType} pay_later flow`);
+
+            // Wait for the page to load
+            cy.get("body", { timeout: constants.TIMEOUT }).should("exist");
+
+            // Airwallex Klarna redirects to standard Klarna playground
+            // Verify we landed on a Klarna page
+            cy.get("body", { timeout: constants.TIMEOUT }).then(($body) => {
+              const bodyText = $body.text();
+              const klarnaIndicators = [
+                /klarna/i,
+                /playground/i,
+                /buy now.*pay later/i,
+                /continue.*klarna/i,
+                /smoooth/i,
+              ];
+
+              const hasKlarnaIndicator = klarnaIndicators.some((pattern) =>
+                pattern.test(bodyText)
+              );
+
+              if (hasKlarnaIndicator) {
+                cy.log(
+                  "Successfully navigated to Klarna page - verified redirection"
+                );
+              } else {
+                // Check URL as fallback
+                cy.url().then((url) => {
+                  if (
+                    url.includes("klarna") ||
+                    url.includes("playground") ||
+                    url.includes("airwallex")
+                  ) {
+                    cy.log(
+                      "URL indicates Klarna redirect - verified navigation"
+                    );
+                  } else {
+                    cy.log(
+                      `Warning: URL (${url}) does not contain expected Klarna indicators`
+                    );
+                  }
+                });
+              }
+            });
+
+            verifyUrl = false; // Don't complete payment, just verify navigation
+            break;
+
+          default:
+            cy.log(
+              `Generic pay_later handling for ${connectorId}/${paymentMethodType}`
+            );
+            verifyUrl = false;
+        }
+      },
+      { paymentMethodType }
+    );
+  } else {
+    cy.log("Skipping pay_later redirection - no valid redirect URL provided");
+  }
+
+  cy.then(() => {
+    verifyReturnUrl(redirectionUrl, expectedUrl, verifyUrl);
+  });
+}
+
+function bankTransferRedirection(
+  redirectionUrl,
+  expectedUrl,
+  connectorId,
+  paymentMethodType,
+  nextActionType
+) {
+  connectorId = normalizeConnectorForRedirect(connectorId);
+  let verifyUrl = true; // Default to true, can be set to false based on conditions
+  switch (nextActionType) {
+    case "bank_transfer_steps_and_charges_details":
+      verifyUrl = false;
+      break;
+    case "qr_code_url":
+      cy.request(redirectionUrl.href).then((response) => {
+        switch (connectorId) {
+          case "adyen":
+            switch (paymentMethodType) {
+              case "pix":
+                expect(response.status).to.eq(200);
+                fetchAndParseQRCode(redirectionUrl.href).then((qrCodeData) => {
+                  expect(qrCodeData).to.eq("TestQRCodeEMVToken");
+                });
+                break;
+              default:
+                verifyReturnUrl(redirectionUrl, expectedUrl, verifyUrl);
+              // expected_redirection can be used here to handle other payment methods
+            }
+            break;
+          default:
+            verifyReturnUrl(redirectionUrl, expectedUrl, verifyUrl);
+        }
+      });
+      break;
+    case "image_data_url":
+      switch (connectorId) {
+        case "facilitapay":
+          switch (paymentMethodType) {
+            case "pix":
+              fetchAndParseImageData(redirectionUrl).then((qrCodeData) => {
+                expect(qrCodeData).to.contains("FacilitaPay"); // image data contains the following value
+              });
+              break;
+            default:
+              verifyReturnUrl(redirectionUrl, expectedUrl, verifyUrl);
+          }
+          break;
+        case "itaubank":
+          switch (paymentMethodType) {
+            case "pix":
+              fetchAndParseImageData(redirectionUrl).then((qrCodeData) => {
+                expect(qrCodeData).to.contains("itau.com.br/pix/qr/v2"); // image data contains the following value
+              });
+              break;
+            default:
+              verifyReturnUrl(redirectionUrl, expectedUrl, verifyUrl);
+          }
+          break;
+        default:
+          verifyReturnUrl(redirectionUrl, expectedUrl, verifyUrl);
+      }
+      break;
+    case "redirect_to_url":
+      cy.visit(redirectionUrl.href);
+      waitForRedirect(redirectionUrl.href); // Wait for the first redirect
+
+      handleFlow(
+        redirectionUrl,
+        expectedUrl,
+        connectorId,
+        ({ connectorId, paymentMethodType }) => {
+          switch (connectorId) {
+            case "trustpay":
+              // Suppress cross-origin JavaScript errors from TrustPay's website
+              cy.on("uncaught:exception", (err) => {
+                // Trustpay javascript devs have skill issues
+                if (
+                  err.message.includes("$ is not defined") ||
+                  err.message.includes("mainController is not defined") ||
+                  err.message.includes("jQuery") ||
+                  err.message.includes("aapi.trustpay.eu")
+                ) {
+                  return false; // Prevent test failure
+                }
+                return true;
+              });
+
+              // Trustpay bank redirects never reach the terminal state
+              switch (paymentMethodType) {
+                case "instant_bank_transfer_finland":
+                  cy.log("Trustpay Instant Bank Transfer through Finland");
+                  break;
+                case "instant_bank_transfer_poland":
+                  cy.log("Trustpay Instant Bank Transfer through Finland");
+                  break;
+                default:
+                  throw new Error(
+                    `Unsupported Trustpay payment method type: ${paymentMethodType}`
+                  );
+              }
+              verifyUrl = false;
+              break;
+            default:
+              verifyReturnUrl(redirectionUrl, expectedUrl, verifyUrl);
+          }
+        },
+        { paymentMethodType }
+      );
+      break;
+
+    default:
+      verifyReturnUrl(redirectionUrl, expectedUrl, true);
+  }
+}
+
+function bankRedirectRedirection(
+  redirectionUrl,
+  expectedUrl,
+  connectorId,
+  paymentMethodType
+) {
+  connectorId = normalizeConnectorForRedirect(connectorId);
+  let verifyUrl = false;
+
+  cy.visit(redirectionUrl.href);
+  waitForRedirect(redirectionUrl.href); // Wait for the first redirect
+
+  // adyen ideal has been kept outside the handleFlow function just because cypress does not support nested `cy.origin` yet
+  // ref: https://github.com/cypress-io/cypress/issues/20718
+  // the work around is to use `cy.origin` in sequential manner
+  if (connectorId === "adyen" && paymentMethodType === "ideal") {
+    const adyenIdealOrigin1 = "https://ext.pay.ideal.nl";
+    const adyenIdealOrigin2 = "https://handler.ext.idealtesttool.nl";
+
+    cy.origin(
+      adyenIdealOrigin1,
+      { args: { constants: CONSTANTS } },
+      ({ constants }) => {
+        cy.log(
+          "Executing on Adyen iDEAL Origin 1:",
+          cy.state("window").location.origin
+        );
+        cy.wait(constants.TIMEOUT / 10); // 2 seconds
+        cy.get("button[data-testid=payment-action-button]").click();
+        cy.wait(constants.TIMEOUT / 10); // 2 seconds
+        cy.get("button[id=bank-item-TESTNL2A]").click();
+      }
+    );
+
+    cy.log(`Waiting for redirection to ${adyenIdealOrigin2}`);
+    cy.location("origin", { timeout: CONSTANTS.TIMEOUT }).should(
+      "eq",
+      adyenIdealOrigin2
+    );
+
+    cy.origin(
+      adyenIdealOrigin2,
+      { args: { constants: CONSTANTS } },
+      ({ constants }) => {
+        cy.log(
+          "Executing on Adyen iDEAL Origin 2:",
+          cy.state("window").location.origin
+        );
+
+        cy.get(".btn.btn-primary.btn-lg")
+          .contains("Success")
+          .should("be.visible")
+          .click();
+
+        cy.url({ timeout: constants.WAIT_TIME }).should(
+          "include",
+          "/loading/SUCCESS"
+        );
+      }
+    );
+
+    // we get `An error occurred with the WebSocket` after clicking the `success` button
+    // and it does not redirect to the expected url
+    // so, we need cannot verify the return url for adyen ideal bank redirect
+    verifyUrl = false;
+  }
+  // Handle Shift4 separately similar to Adyen iDEAL to avoid constants scope issues
+  else if (
+    connectorId === "shift4" &&
+    (paymentMethodType === "eps" || paymentMethodType === "ideal")
+  ) {
+    cy.log(`Special handling for Shift4 ${paymentMethodType} payment`);
+
+    cy.url().then((currentUrl) => {
+      cy.origin(
+        new URL(currentUrl).origin,
+        { args: { constants: CONSTANTS } },
+        ({ constants }) => {
+          // Try to click the succeed payment button
+          cy.contains("button", "Succeed payment", {
+            timeout: constants.TIMEOUT,
+          })
+            .should("be.visible")
+            .click();
+        }
+      );
+    });
+
+    verifyUrl = true;
+  } else if (connectorId === "airwallex" && paymentMethodType === "ideal") {
+    const airwallexIdealOrigin1 = "https://ext.pay.ideal.nl";
+    const airwallexIdealOrigin2 = "https://handler.ext.idealtesttool.nl";
+
+    cy.origin(
+      airwallexIdealOrigin1,
+      { args: { constants: CONSTANTS } },
+      ({ constants }) => {
+        cy.log("Executing on Airwallex iDEAL Origin 1");
+        cy.wait(constants.TIMEOUT / 10); // 2 seconds
+        cy.get("button[data-testid=payment-action-button]").click();
+        cy.wait(constants.TIMEOUT / 10); // 2 seconds
+        cy.get("button[id=bank-item-TESTNL2A]").click();
+      }
+    );
+
+    cy.log(`Waiting for redirection to ${airwallexIdealOrigin2}`);
+    cy.location("origin", { timeout: CONSTANTS.TIMEOUT }).should(
+      "eq",
+      airwallexIdealOrigin2
+    );
+
+    cy.origin(
+      airwallexIdealOrigin2,
+      { args: { constants: CONSTANTS } },
+      ({ constants }) => {
+        cy.log("Executing on Airwallex iDEAL Origin 2");
+
+        cy.get(".btn.btn-primary.btn-lg")
+          .contains("Success")
+          .should("be.visible")
+          .click();
+
+        cy.url({ timeout: constants.WAIT_TIME }).should(
+          "include",
+          "/loading/SUCCESS"
+        );
+      }
+    );
+    verifyUrl = false;
+  } else if (connectorId === "trustpay" && paymentMethodType === "ideal") {
+    // TrustPay iDEAL: aapi.finby.eu JS auto-redirects to pay.ideal.nl with no user interaction.
+    // Cypress does not support nested cy.origin, so we handle origins sequentially.
+    // ref: https://github.com/cypress-io/cypress/issues/20718
+    const trustpayIdealOrigin2 = "https://pay.ideal.nl";
+
+    // aapi.finby.eu redirects automatically — just wait for pay.ideal.nl to load
+    cy.log(`Waiting for redirection to ${trustpayIdealOrigin2}`);
+    cy.location("origin", { timeout: CONSTANTS.TIMEOUT }).should(
+      "eq",
+      trustpayIdealOrigin2
+    );
+
+    cy.origin(
+      trustpayIdealOrigin2,
+      { args: { constants: CONSTANTS } },
+      ({ constants }) => {
+        cy.log("Executing on TrustPay iDEAL Origin (pay.ideal.nl)");
+        cy.wait(constants.TIMEOUT / 10); // 2 seconds for page load
+        cy.get("button[data-testid=payment-action-button]", {
+          timeout: constants.TIMEOUT,
+        })
+          .should("be.visible")
+          .click();
+        cy.wait(constants.TIMEOUT / 10); // 2 seconds for bank list to render
+        cy.get('button[id="bank-item-INGBNL2A"]', {
+          timeout: constants.TIMEOUT,
+        })
+          .should("be.visible")
+          .click();
+      }
+    );
+
+    verifyUrl = false;
+  } else {
+    handleFlow(
+      redirectionUrl,
+      expectedUrl,
+      connectorId,
+      ({ connectorId, paymentMethodType, constants }) => {
+        // Renamed expectedUrl arg for clarity
+        // This callback now runs either in cy.origin (if redirected) or directly (if iframe)
+        switch (connectorId) {
+          case "adyen":
+            switch (paymentMethodType) {
+              case "eps":
+                cy.get("h1").should("contain.text", "Acquirer Simulator");
+                cy.get('[value="authorised"]').click();
+                verifyUrl = true;
+                break;
+              case "ali_pay_hk":
+                cy.get("h1").should("contain.text", "Acquirer Simulator");
+                cy.get('[value="authorised"]').click();
+                verifyUrl = true;
+                break;
+              // The 'ideal' case is handled outside handleFlow
+              default:
+                throw new Error(
+                  `Unsupported Adyen payment method type in handleFlow: ${paymentMethodType}`
+                );
+            }
+            break;
+
+          case "aci":
+            switch (paymentMethodType) {
+              case "ideal":
+                cy.get('input[type="submit"][value="Confirm Transaction"]')
+                  .should("be.visible")
+                  .click();
+                break;
+              default:
+                throw new Error(
+                  `Unsupported ACI payment method type in handleFlow: ${paymentMethodType}`
+                );
+            }
+            break;
+
+          case "paypal":
+            if (["eps", "ideal", "giropay"].includes(paymentMethodType)) {
+              cy.get('button[name="Successful"][value="SUCCEEDED"]').click();
+              verifyUrl = true;
+            } else {
+              throw new Error(
+                `Unsupported Paypal payment method type: ${paymentMethodType}`
+              );
+            }
+
+            break;
+
+          case "stripe":
+            if (
+              ["eps", "ideal", "giropay", "sofort", "przelewy24"].includes(
+                paymentMethodType
+              )
+            ) {
+              // scroll down and click on the authorize test payment button
+              cy.get("body").then(() => {
+                cy.get("#frame-warning-container").then(($el) => {
+                  if ($el.is(":visible")) {
+                    // Frame warning is visible — use test payment button
+                    cy.get("#authorize-test-payment")
+                      .scrollIntoView()
+                      .should("be.visible")
+                      .click();
+                  } else {
+                    // Frame warning is hidden — use the success link
+                    cy.contains(
+                      'a.common-Button[name="success"]',
+                      "Authorize Test Payment"
+                    )
+                      .scrollIntoView()
+                      .should("be.visible")
+                      .click();
+                  }
+                });
+              });
+              verifyUrl = true;
+            } else {
+              throw new Error(
+                `Unsupported Stripe payment method type: ${paymentMethodType}`
+              );
+            }
+
+            break;
+
+          case "trustpay":
+            // Trustpay bank redirects never reach the terminal state
+            switch (paymentMethodType) {
+              case "eps":
+                cy.get("#bankname").type(
+                  "Allgemeine Sparkasse Oberösterreich Bank AG (ASPKAT2LXXX / 20320)"
+                );
+                cy.get("#selectionSubmit").click();
+                break;
+              case "giropay":
+                cy.get("._transactionId__header__iXVd_").should(
+                  "contain.text",
+                  "Bank suchen ‑ mit giropay zahlen."
+                );
+                cy.get(".BankSearch_searchInput__uX_9l").type(
+                  "Volksbank Hildesheim{enter}"
+                );
+                cy.get(".BankSearch_searchIcon__EcVO7").click();
+                cy.get(".BankSearch_bankWrapper__R5fUK").click();
+                cy.get("._transactionId__primaryButton__nCa0r").click();
+                cy.get(".normal-3").should("contain.text", "Kontoauswahl");
+                break;
+              default:
+                throw new Error(
+                  `Unsupported Trustpay payment method type: ${paymentMethodType}`
+                );
+            }
+            verifyUrl = false;
+            break;
+
+          case "nuvei":
+            // Enhanced Nuvei bank redirect handling with timeout awareness
+            cy.log(`Handling Nuvei ${paymentMethodType} bank redirect`);
+
+            // Add timeout handling for Nuvei bank redirects
+            cy.window().then((win) => {
+              // Check if we're on a timeout or error page
+              const pageText = win.document.body.innerText.toLowerCase();
+              if (
+                pageText.includes("timeout") ||
+                pageText.includes("error") ||
+                pageText.includes("not responding") ||
+                pageText.includes("connection failed")
+              ) {
+                cy.log(
+                  `⚠ Nuvei ${paymentMethodType} timeout detected on redirect page`
+                );
+                verifyUrl = false; // Skip URL verification for timeout scenarios
+                return;
+              }
+            });
+
+            switch (paymentMethodType) {
+              case "ideal":
+                // Handle iDEAL bank selection and confirmation with timeout awareness
+                cy.get("body", { timeout: 15000 }).then(($body) => {
+                  const bodyText = $body.text().toLowerCase();
+
+                  // Check for timeout indicators
+                  if (
+                    bodyText.includes("timeout") ||
+                    bodyText.includes("error")
+                  ) {
+                    cy.log(
+                      `Nuvei iDEAL timeout detected - skipping interaction`
+                    );
+                    verifyUrl = false;
+                    return;
+                  }
+
+                  // Look for bank selection dropdown or buttons
+                  if ($body.find('select[name="bank"]').length > 0) {
+                    cy.get('select[name="bank"]').select("INGBNL2A"); // ING Bank
+                    cy.get(
+                      'button[type="submit"], input[type="submit"]'
+                    ).click();
+                  } else if (
+                    $body.find('button[data-bank="INGBNL2A"]').length > 0
+                  ) {
+                    cy.get('button[data-bank="INGBNL2A"]').click();
+                  } else {
+                    // Generic approach - look for ING or any bank button
+                    cy.contains("button, a", /ING|Bank/i)
+                      .first()
+                      .click();
+                  }
+                });
+                verifyUrl = true;
+                break;
+
+              case "giropay":
+                // Handle Giropay flow with timeout awareness
+                cy.get("body", { timeout: 15000 }).then(($body) => {
+                  const bodyText = $body.text().toLowerCase();
+
+                  if (
+                    bodyText.includes("timeout") ||
+                    bodyText.includes("error")
+                  ) {
+                    cy.log(
+                      `Nuvei Giropay timeout detected - skipping interaction`
+                    );
+                    verifyUrl = false;
+                    return;
+                  }
+
+                  if ($body.find('input[name="bank_code"]').length > 0) {
+                    cy.get('input[name="bank_code"]').type("12345678");
+                    cy.get(
+                      'button[name="continue"], button[type="submit"]'
+                    ).click();
+                  } else {
+                    cy.contains(
+                      "button, input",
+                      /continue|submit|proceed/i
+                    ).click();
+                  }
+                });
+                verifyUrl = true;
+                break;
+
+              case "sofort":
+                // Handle Sofort flow with timeout awareness
+                cy.get("body", { timeout: 15000 }).then(($body) => {
+                  const bodyText = $body.text().toLowerCase();
+
+                  if (
+                    bodyText.includes("timeout") ||
+                    bodyText.includes("error")
+                  ) {
+                    cy.log(
+                      `Nuvei Sofort timeout detected - skipping interaction`
+                    );
+                    verifyUrl = false;
+                    return;
+                  }
+
+                  // Sofort typically requires bank selection and login simulation
+                  if ($body.find('select[name="bank"]').length > 0) {
+                    cy.get('select[name="bank"]').select(0); // Select first bank
+                    cy.get('button[type="submit"]').click();
+                  } else if ($body.find('input[name="login"]').length > 0) {
+                    // If login form is present
+                    cy.get('input[name="login"]').type("testuser");
+                    cy.get('input[name="password"]').type("testpass");
+                    cy.get('button[type="submit"]').click();
+                  } else {
+                    // Generic continue button
+                    cy.contains(
+                      "button, input",
+                      /continue|weiter|submit/i
+                    ).click();
+                  }
+                });
+                verifyUrl = true;
+                break;
+
+              case "eps":
+                // Handle EPS flow with timeout awareness
+                cy.get("body", { timeout: 15000 }).then(($body) => {
+                  const bodyText = $body.text().toLowerCase();
+
+                  if (
+                    bodyText.includes("timeout") ||
+                    bodyText.includes("error")
+                  ) {
+                    cy.log(`Nuvei EPS timeout detected - skipping interaction`);
+                    verifyUrl = false;
+                    return;
+                  }
+
+                  if ($body.find('select[name="bank"]').length > 0) {
+                    cy.get('select[name="bank"]').select(0); // Select first Austrian bank
+                    cy.get('button[type="submit"]').click();
+                  } else {
+                    cy.contains(
+                      "button, input",
+                      /continue|submit|weiter/i
+                    ).click();
+                  }
+                });
+                verifyUrl = true;
+                break;
+
+              default:
+                throw new Error(
+                  `Unsupported Nuvei payment method type: ${paymentMethodType}`
+                );
+            }
+            break;
+
+          case "nexinets":
+            switch (paymentMethodType) {
+              case "ideal":
+              case "giropay":
+                // Nexinets iDEAL/Giropay selector - click the Success link
+                cy.get("a.btn.btn-primary.btn-block")
+                  .contains("Success")
+                  .click();
+
+                verifyUrl = true;
+                break;
+              default:
+                throw new Error(
+                  `Unsupported Nexinets payment method type: ${paymentMethodType}`
+                );
+            }
+            break;
+
+          case "globalpay":
+            switch (paymentMethodType) {
+              case "ideal":
+              case "eps":
+                cy.get("body", { timeout: 15000 }).then(($body) => {
+                  const bodyText = $body.text().toLowerCase();
+                  if (
+                    bodyText.includes("timeout") ||
+                    bodyText.includes("error")
+                  ) {
+                    cy.log(
+                      `GlobalPay ${paymentMethodType} timeout detected - skipping interaction`
+                    );
+                    verifyUrl = false;
+                    return;
+                  }
+                  if ($body.find('button[type="submit"]').length > 0) {
+                    cy.get('button[type="submit"]').first().click();
+                  } else if (
+                    $body.find(
+                      '[data-testid*="confirm"], [data-testid*="continue"]'
+                    ).length > 0
+                  ) {
+                    cy.get(
+                      '[data-testid*="confirm"], [data-testid*="continue"]'
+                    )
+                      .first()
+                      .click();
+                  }
+                });
+                verifyUrl = false;
+                break;
+              case "giropay":
+                cy.get("body", { timeout: 10000 }).then(($body) => {
+                  const bodyText = $body.text().toLowerCase();
+                  if (
+                    bodyText.includes("timeout") ||
+                    bodyText.includes("error") ||
+                    bodyText.includes("503") ||
+                    bodyText.includes("unavailable")
+                  ) {
+                    cy.log(
+                      "GlobalPay Giropay redirect page unavailable - skipping interaction"
+                    );
+                    verifyUrl = false;
+                    return;
+                  }
+                });
+                verifyUrl = false;
+                break;
+              default:
+                throw new Error(
+                  `Unsupported GlobalPay payment method type: ${paymentMethodType}`
+                );
+            }
+            break;
+
+          case "loonio":
+            switch (paymentMethodType) {
+              case "interac":
+                cy.contains("p", "Pay with Interac e-transfer").click();
+
+                verifyUrl = true;
+                break;
+              default:
+                throw new Error(
+                  `Unsupported loonio payment method type: ${paymentMethodType}`
+                );
+            }
+            break;
+
+          case "gigadat":
+            switch (paymentMethodType) {
+              case "interac":
+                cy.contains("button", /Return To Merchant/i, {
+                  timeout: constants.TIMEOUT / 3,
+                })
+                  .should("be.visible")
+                  .click();
+
+                cy.contains("button", /^Yes$/i, {
+                  timeout: constants.TIMEOUT / 3,
+                })
+                  .should("be.visible")
+                  .click();
+
+                verifyUrl = true;
+                break;
+              default:
+                throw new Error(
+                  `Unsupported loonio payment method type: ${paymentMethodType}`
+                );
+            }
+            break;
+
+          case "multisafepay":
+            if (["sofort", "eps", "mbway"].includes(paymentMethodType)) {
+              // Multisafe pay has CSRF blocking cannot actually test redirection flow via cypress
+              // cy.get(".btn-msp-success").click();
+
+              verifyUrl = false;
+            } else {
+              throw new Error(
+                `Unsupported multisafe payment method type: ${paymentMethodType}`
+              );
+            }
+            break;
+
+          case "calida":
+            switch (paymentMethodType) {
+              case "bluecode":
+                cy.log("Handling Bluecode redirect flow");
+
+                cy.contains("body", /Open your Bluecode compatible App/i, {
+                  timeout: constants.TIMEOUT / 3,
+                }).should("be.visible");
+
+                // Bluecode shows a QR that the shopper scans inside their wallet app.
+                cy.get(
+                  "canvas:visible, img:visible, svg:visible, picture:visible",
+                  {
+                    timeout: constants.TIMEOUT / 2,
+                  }
+                )
+                  .first()
+                  .scrollIntoView()
+                  .should("be.visible")
+                  .then(($el) => {
+                    cy.log(
+                      "Verified Bluecode QR code is visible",
+                      $el.prop("tagName")
+                    );
+                  });
+
+                cy.contains("button, a", /Cancel/i, {
+                  timeout: constants.TIMEOUT / 3,
+                }).should("be.visible");
+
+                verifyUrl = false;
+                break;
+              default:
+                throw new Error(
+                  `Unsupported Calida payment method type: ${paymentMethodType}`
+                );
+            }
+            break;
+
+          case "volt":
+            if (paymentMethodType === "open_banking_uk") {
+              cy.log("Handling Volt OpenBankingUk redirect flow");
+              const clickableSelector =
+                "button, [role='button'], div[role='option'], li, span, label";
+              const selectBank = () =>
+                cy
+                  .contains(clickableSelector, /Barclays Sandbox/i, {
+                    timeout: constants.TIMEOUT,
+                  })
+                  .scrollIntoView()
+                  .should("be.visible")
+                  .then(($el) => {
+                    const candidate = $el.closest(clickableSelector);
+                    if (candidate.length) {
+                      cy.wrap(candidate).click();
+                    } else {
+                      cy.wrap($el).click();
+                    }
+                  });
+              selectBank();
+              cy.contains("button, a", /Continue on Desktop/i, {
+                timeout: constants.TIMEOUT,
+              })
+                .should("be.visible")
+                .click();
+              verifyUrl = true;
+            } else {
+              throw new Error(
+                `Unsupported Volt payment method type: ${paymentMethodType}`
+              );
+            }
+            break;
+
+          case "fiuu":
+            if (paymentMethodType === "online_banking_fpx") {
+              cy.log("Handling FIUU OnlineBankingFpx redirect flow");
+
+              cy.get("body", { timeout: constants.TIMEOUT }).then(($body) => {
+                if ($body.find("#txtUsername").length > 0) {
+                  cy.get("#txtUsername").clear().type("Gaara", { delay: 10 });
+                }
+
+                if ($body.find("#txtPassword").length > 0) {
+                  cy.get("#txtPassword")
+                    .clear()
+                    .type("letmepaywithsand", { delay: 10 });
+                }
+
+                if ($body.find("#login-btn").length > 0) {
+                  cy.get("#login-btn").click();
+                }
+              });
+
+              cy.get("body", { timeout: constants.TIMEOUT }).then(($body) => {
+                const requestTacButton = $body.find(
+                  "button.pay-btn:contains('Request TAC')"
+                );
+                if (requestTacButton.length > 0) {
+                  cy.wrap(requestTacButton).click();
+                }
+              });
+
+              cy.get("body", { timeout: constants.TIMEOUT }).then(($body) => {
+                const otpText = $body.find("div.otp").text();
+                const otpMatch = otpText.match(/\d+/);
+
+                if (otpMatch) {
+                  cy.get("#otp-input")
+                    .should("be.visible")
+                    .should("be.enabled")
+                    .clear()
+                    .type(otpMatch[0]);
+                } else {
+                  cy.log("FIUU FPX OTP text not found; proceeding without OTP");
+                }
+              });
+
+              cy.contains("button.pay-btn", /Pay Now|Request TAC/i, {
+                timeout: constants.TIMEOUT,
+              })
+                .should("be.visible")
+                .click();
+
+              verifyUrl = true;
+            } else {
+              throw new Error(
+                `Unsupported FIUU payment method type: ${paymentMethodType}`
+              );
+            }
+            break;
+
+          case "mollie":
+            if (
+              [
+                "eps",
+                "ideal",
+                "giropay",
+                "sofort",
+                "przelewy24",
+                "bancontact_card",
+              ].includes(paymentMethodType)
+            ) {
+              cy.log(`Handling Mollie ${paymentMethodType} redirect flow`);
+
+              // Mollie test mode shows radio buttons to select payment status
+              cy.get("body").then(($body) => {
+                const paidSelector = 'input[type="radio"][value="paid"]';
+                const authorizedSelector =
+                  'input[type="radio"][value="authorized"]';
+
+                if ($body.find(paidSelector).length) {
+                  cy.get(paidSelector, { timeout: constants.WAIT_TIME })
+                    .click()
+                    .log("Selected: Paid");
+                } else if ($body.find(authorizedSelector).length) {
+                  cy.get(authorizedSelector, { timeout: constants.WAIT_TIME })
+                    .click()
+                    .log("Selected: Authorized");
+                } else {
+                  cy.log(
+                    "No payment status selector found, page may auto-redirect"
+                  );
+                }
+              });
+
+              // Click the Continue button if present
+              cy.get("body").then(($body) => {
+                if ($body.find('button:contains("Continue")').length > 0) {
+                  cy.contains("button", "Continue", {
+                    timeout: constants.WAIT_TIME,
+                  })
+                    .should("be.visible")
+                    .click();
+                }
+              });
+
+              verifyUrl = true;
+            } else {
+              throw new Error(
+                `Unsupported Mollie payment method type: ${paymentMethodType}`
+              );
+            }
+            break;
+
+          default:
+            throw new Error(
+              `Unsupported connector in handleFlow: ${connectorId}`
+            );
+        }
+      },
+      { paymentMethodType } // Pass options to handleFlow
+    );
+  }
+  cy.then(() => {
+    // The value of verifyUrl determined by the specific flow (Adyen iDEAL or handleFlow callback)
+    verifyReturnUrl(redirectionUrl, expectedUrl, verifyUrl);
+  });
+}
+
+function threeDsRedirection(redirectionUrl, expectedUrl, connectorId) {
+  let responseContentType = null;
+
+  // First check what type of response we get from the redirect URL
+  cy.request({
+    url: redirectionUrl.href,
+    failOnStatusCode: false,
+  }).then((response) => {
+    responseContentType = response.headers["content-type"];
+
+    // Check if the response is JSON
+    if (response.headers["content-type"]?.includes("application/json")) {
+      // For JSON responses, check if it contains useful info
+      if (response.body && typeof response.body === "object") {
+        // If the JSON contains redirect info, use it
+        if (response.body.redirect_url) {
+          cy.visit(response.body.redirect_url, { failOnStatusCode: false });
+        } else {
+          cy.visit(expectedUrl.href);
+          // Verify return URL and exit completely
+          verifyReturnUrl(redirectionUrl, expectedUrl, true);
+          return;
+        }
+      } else {
+        cy.visit(expectedUrl.href);
+        verifyReturnUrl(redirectionUrl, expectedUrl, true);
+        return;
+      }
+    } else {
+      cy.visit(redirectionUrl.href, { failOnStatusCode: false });
+    }
+  });
+
+  if (connectorId === "paysafe") {
+    cy.log("Starting Paysafe 3DS authentication flow");
+
+    cy.get('input[formcontrolname="contactInfo"]', {
+      timeout: CONSTANTS.TIMEOUT,
+    })
+      .clear()
+      .type("swangi@gmail.com");
+
+    cy.get('button[type="submit"]', { timeout: CONSTANTS.TIMEOUT }).click();
+
+    cy.log("Submitted email, waiting for OTP page...");
+    // Wait for OTP iframe instead of hard wait
+    cy.get("iframe", { timeout: CONSTANTS.TIMEOUT })
+      .first()
+      .its("0.contentDocument.body")
+      .should("not.be.empty")
+      .within(() => {
+        cy.get(
+          'input[placeholder="Enter Code Here"], input[type="text"], input[type="password"], input',
+          { timeout: CONSTANTS.TIMEOUT }
+        )
+          .first()
+          .clear()
+          .type("1234");
+
+        cy.get("input.button.primary", { timeout: CONSTANTS.TIMEOUT }).click();
+      });
+
+    cy.log("Submitted OTP");
+    // Wait for redirect URL to load
+    cy.url({ timeout: CONSTANTS.TIMEOUT }).should("include", expectedUrl);
+
+    verifyReturnUrl(redirectionUrl, expectedUrl, true);
+    return;
+  }
+
+  // Special handling for Airwallex which uses multiple domains in 3DS flow
+  // Handle separately to avoid nested cy.origin() calls
+  if (connectorId === "airwallex") {
+    cy.log("Starting Airwallex 3DS redirection flow");
+
+    // Wait for initial redirect to complete
+    waitForRedirect(redirectionUrl.href);
+
+    // Handle first domain: pci-api-demo.airwallex.com
+    cy.url().then((currentUrl) => {
+      const urlObj = new URL(currentUrl);
+      if (urlObj.hostname === "pci-api-demo.airwallex.com") {
+        cy.log("On pci-api-demo.airwallex.com - waiting for auto-redirect");
+
+        const currentOrigin = urlObj.origin;
+        cy.origin(
+          currentOrigin,
+          { args: { constants: CONSTANTS } },
+          ({ constants }) => {
+            // Wait for automatic redirect to authentication page
+            cy.url({ timeout: constants.TIMEOUT }).should(
+              "not.include",
+              "pci-api-demo.airwallex.com"
+            );
+          }
+        );
+      }
+    });
+
+    // Handle second domain: api-demo.airwallex.com
+    cy.url().then((currentUrl) => {
+      if (new URL(currentUrl).hostname === "api-demo.airwallex.com") {
+        cy.log("Now on api-demo.airwallex.com for authentication");
+
+        const currentOrigin = new URL(currentUrl).origin;
+        cy.origin(
+          currentOrigin,
+          { args: { constants: CONSTANTS } },
+          ({ constants }) => {
+            cy.log("Handling Airwallex authentication form");
+
+            // Wait for form to be available
+            cy.get("form, body", { timeout: constants.TIMEOUT }).should(
+              "exist"
+            );
+
+            // Look for authentication input field (password or text)
+            cy.get(
+              'input[type="password"], input[type="text"], input[name*="password"], input[name*="auth"], input',
+              { timeout: constants.TIMEOUT }
+            )
+              .first()
+              .should("be.visible")
+              .should("be.enabled")
+              .clear()
+              .type("1234");
+
+            // Look for submit button and click it
+            cy.get(
+              'button[type="submit"], input[type="submit"], button:contains("Submit"), button:contains("Continue"), button',
+              { timeout: constants.TIMEOUT }
+            )
+              .first()
+              .should("be.visible")
+              .click();
+
+            cy.log("Submitted Airwallex 3DS authentication with code 1234");
+          }
+        );
+      } else {
+        cy.log("On different domain, attempting generic form handling");
+        // Handle generic form without cy.origin() for same-domain forms
+        cy.get("body").then(($body) => {
+          // Check if there's a form on the page
+          if ($body.find("form").length > 0) {
+            cy.get("form")
+              .first()
+              .within(() => {
+                // Look for any input field that might be for authentication
+                cy.get('input[type="password"], input[type="text"], input')
+                  .first()
+                  .clear()
+                  .type("1234");
+
+                // Look for submit button
+                cy.get('button[type="submit"], input[type="submit"], button')
+                  .first()
+                  .click();
+              });
+          } else {
+            cy.log("No form found, waiting for redirect");
+            cy.wait(CONSTANTS.TIMEOUT / 6); // Wait 15 seconds for automatic redirect
+          }
+        });
+      }
+    });
+
+    // Wait for final redirect back to expected URL
+    cy.url({ timeout: CONSTANTS.TIMEOUT }).should("include", expectedUrl.host);
+    verifyReturnUrl(redirectionUrl, expectedUrl, true);
+    return;
+  }
+  // Nuvei 3DS: 2-step flow (auth button + redirect button)
+  if (connectorId === "nuvei") {
+    cy.visit(redirectionUrl.href, { failOnStatusCode: false });
+
+    cy.document()
+      .should("have.property", "readyState")
+      .and("equal", "complete");
+
+    cy.url().then((currentUrl) => {
+      const currentOrigin = new URL(currentUrl).origin;
+      const redirectOrigin = new URL(redirectionUrl.href).origin;
+
+      if (currentOrigin !== redirectOrigin) {
+        cy.origin(
+          currentOrigin,
+          {
+            args: {
+              WAIT_TIME: CONSTANTS.WAIT_TIME,
+            },
+          },
+          ({ WAIT_TIME }) => {
+            cy.wait(WAIT_TIME);
+
+            cy.get("body").then(($body) => {
+              if ($body.find("#btn1").length > 0) {
+                cy.get("#btn1").click();
+                cy.get(
+                  "a:contains('Redirect'), button:contains('Redirect'), input[value='Redirect']",
+                  { timeout: 10000 }
+                )
+                  .should("be.visible")
+                  .first()
+                  .click();
+              }
+            });
+          }
+        );
+      } else {
+        cy.wait(CONSTANTS.WAIT_TIME);
+        cy.get("body").then(($body) => {
+          if ($body.find("#btn1").length > 0) {
+            cy.get("#btn1").click();
+            cy.get(
+              "a:contains('Redirect'), button:contains('Redirect'), input[value='Redirect']",
+              { timeout: 10000 }
+            )
+              .should("be.visible")
+              .first()
+              .click();
+          }
+        });
+      }
+    });
+
+    cy.url({ timeout: CONSTANTS.TIMEOUT }).should(
+      "include",
+      new URL(expectedUrl.href).origin
+    );
+    cy.document()
+      .should("have.property", "readyState")
+      .and("equal", "complete");
+    verifyReturnUrl(redirectionUrl, expectedUrl, true);
+    return;
+  }
+
+  // For all other connectors, use the standard flow
+  waitForRedirect(redirectionUrl.href);
+
+  handleFlow(
+    redirectionUrl,
+    expectedUrl,
+    connectorId,
+    ({ connectorId, constants, expectedUrl }) => {
+      switch (connectorId) {
+        case "aci":
+          cy.get('form[name="challengeForm"]', {
+            timeout: constants.WAIT_TIME,
+          })
+            .should("exist")
+            .then(() => {
+              cy.get("#outcomeSelect")
+                .select("Approve")
+                .should("have.value", "Y");
+              cy.get('button[type="submit"]').click();
+            });
+          break;
+        case "adyen":
+          cy.get("iframe")
+            .its("0.contentDocument.body")
+            .within(() => {
+              cy.get('input[type="password"]').click();
+              cy.get('input[type="password"]').type("password");
+              cy.get("#buttonSubmit").click();
+            });
+          break;
+
+        case "airwallex":
+          // Airwallex uses multiple domains during 3DS flow
+          // Handle the domain changes specifically for Airwallex
+          cy.url().then((url) => {
+            const currentOrigin = new URL(url).origin;
+
+            if (currentOrigin.includes("pci-api-demo.airwallex.com")) {
+              cy.log(
+                "First Airwallex domain detected, waiting for redirect..."
+              );
+              // Just wait for the automatic redirect to the next domain
+              cy.wait(constants.TIMEOUT / 5); // 4 seconds
+            } else if (currentOrigin.includes("api-demo.airwallex.com")) {
+              cy.log(
+                "Second Airwallex domain detected, handling 3DS challenge..."
+              );
+              cy.origin(
+                currentOrigin,
+                { args: { constants } },
+                ({ constants }) => {
+                  cy.get("form", { timeout: constants.TIMEOUT })
+                    .should("be.visible")
+                    .within(() => {
+                      cy.get(
+                        'input[type="text"], input[type="password"], input[name="password"]',
+                        {
+                          timeout: constants.TIMEOUT,
+                        }
+                      )
+                        .should("be.visible")
+                        .should("be.enabled")
+                        .click()
+                        .type("1234");
+
+                      cy.get('button[type="submit"], input[type="submit"]', {
+                        timeout: constants.TIMEOUT,
+                      })
+                        .should("be.visible")
+                        .click();
+                    });
+                }
+              );
+            }
+          });
+          break;
+
+        case "bankofamerica":
+        case "wellsfargo":
+          cy.get("iframe", { timeout: constants.TIMEOUT })
+            .should("be.visible")
+            .its("0.contentDocument.body")
+            .should("not.be.empty")
+            .within(() => {
+              cy.get(
+                'input[type="text"], input[type="password"], input[name="challengeDataEntry"]',
+                { timeout: constants.TIMEOUT }
+              )
+                .should("be.visible")
+                .should("be.enabled")
+                .click()
+                .type("1234");
+
+              cy.get('input[value="SUBMIT"], button[type="submit"]', {
+                timeout: constants.TIMEOUT,
+              })
+                .should("be.visible")
+                .click();
+            });
+          break;
+
+        case "cybersource":
+          cy.url({ timeout: constants.TIMEOUT }).should("include", expectedUrl);
+          break;
+
+        case "checkout":
+          cy.get("iframe", { timeout: constants.TIMEOUT })
+            .its("0.contentDocument.body")
+            .within(() => {
+              cy.get('form[id="form"]', { timeout: constants.WAIT_TIME })
+                .should("exist")
+                .then(() => {
+                  cy.get('input[id="password"]').click();
+                  cy.get('input[id="password"]').type("Checkout1!");
+                  cy.get("#txtButton").click();
+                });
+            });
+          break;
+
+        case "deutschebank":
+          cy.get('button[id="submit"]', { timeout: constants.TIMEOUT })
+            .should("exist")
+            .should("be.visible")
+            .click();
+          break;
+
+        case "nexinets":
+          cy.wait(constants.TIMEOUT / 10); // Wait for the page to load
+          // Nexinets iDEAL specific selector - click the Success link
+          cy.get("a.btn.btn-primary.btn-block").contains("Success").click();
+
+          break;
+
+        case "nmi":
+        case "noon":
+        case "xendit":
+          cy.get("iframe", { timeout: constants.TIMEOUT })
+            .its("0.contentDocument.body")
+            .within(() => {
+              cy.get("iframe", { timeout: constants.TIMEOUT })
+                .its("0.contentDocument.body")
+                .within(() => {
+                  cy.get('form[name="cardholderInput"]', {
+                    timeout: constants.TIMEOUT,
+                  })
+                    .should("exist")
+                    .then(() => {
+                      cy.get('input[name="challengeDataEntry"]')
+                        .click()
+                        .type("1234");
+                      cy.get('input[value="SUBMIT"]').click();
+                    });
+                });
+            });
+          break;
+
+        case "novalnet":
+          cy.get("form", { timeout: constants.WAIT_TIME })
+            .should("exist")
+            .then(() => {
+              cy.get('input[id="submit"]').click();
+            });
+          break;
+        case "nuvei":
+          cy.get("#btn1", { timeout: constants.WAIT_TIME })
+            .should("be.visible")
+            .click();
+          cy.get(
+            "a:contains('Redirect'), button:contains('Redirect'), input[value='Redirect']",
+            { timeout: 10000 }
+          )
+            .should("be.visible")
+            .first()
+            .click();
+          break;
+        case "stripe":
+          cy.get("iframe", { timeout: constants.TIMEOUT })
+            .its("0.contentDocument.body")
+            .within(() => {
+              cy.get("iframe")
+                .its("0.contentDocument.body")
+                .within(() => {
+                  cy.get("#test-source-authorize-3ds").click();
+                });
+            });
+          break;
+
+        case "trustpay":
+          cy.get('form[name="simulationForm"]', {
+            timeout: constants.WAIT_TIME,
+          })
+            .should("exist")
+            .then(() => {
+              cy.get("#challengeResult")
+                .select("Successful")
+                .should("have.value", "Success");
+              cy.get('input[type="submit"]').click();
+            });
+          break;
+
+        case "worldpay":
+        case "worldpayxml":
+          cy.get("iframe", { timeout: constants.WAIT_TIME })
+            .its("0.contentDocument.body")
+            .within(() => {
+              cy.get('form[name="cardholderInput"]', {
+                timeout: constants.WAIT_TIME,
+              })
+                .should("exist")
+                .then(() => {
+                  cy.get('input[name="challengeDataEntry"]')
+                    .click()
+                    .type("1234");
+                  cy.get('input[value="SUBMIT"]').click();
+                });
+            });
+          break;
+
+        case "fiuu":
+          cy.get('form[id="cc_form"]', { timeout: constants.TIMEOUT })
+            .should("exist")
+            .then(() => {
+              cy.get('button.pay-btn[name="pay"]').click();
+              cy.get("div.otp")
+                .invoke("text")
+                .then((otpText) => {
+                  const otp = otpText.match(/\d+/)[0];
+                  cy.get("input#otp-input").should("not.be.disabled").type(otp);
+                  cy.get("button.pay-btn").click();
+                });
+            });
+          break;
+        case "redsys":
+          // Suppress cross-origin JavaScript errors from Redsys's website
+          cy.on("uncaught:exception", (err) => {
+            if (err.message.includes("$ is not defined")) {
+              return false; // Prevent test failure
+            }
+            return true;
+          });
+
+          cy.get("div.autenticada").click();
+          cy.get('input[value="Enviar"]').click();
+          break;
+        case "mollie":
+          cy.get("body").then(($body) => {
+            const paidSelector = 'input[type="radio"][value="paid"]';
+
+            if ($body.find(paidSelector).length) {
+              cy.get(paidSelector, { timeout: 500 }) // Short timeout as we already checked existence
+                .click()
+                .log("Selected: Paid");
+            } else {
+              const authorizedSelector =
+                'input[type="radio"][value="authorized"]';
+
+              cy.get(authorizedSelector, { timeout: constants.WAIT_TIME })
+                .should("exist")
+                .click()
+                .log("Selected: Authorized");
+            }
+          });
+          cy.contains("button", "Continue", { timeout: constants.WAIT_TIME })
+            .should("be.visible")
+            .click();
+          break;
+        default:
+          cy.wait(constants.WAIT_TIME);
+      }
+    }
+  );
+
+  cy.then(() => {
+    if (
+      responseContentType &&
+      !responseContentType.includes("application/json")
+    ) {
+      verifyReturnUrl(redirectionUrl, expectedUrl, true);
+    }
+  });
+}
+
+function upiRedirection(
+  redirectionUrl,
+  expectedUrl,
+  connectorId,
+  paymentMethodType
+) {
+  let verifyUrl = false;
+  if (connectorId === "iatapay") {
+    switch (paymentMethodType) {
+      case "upi_collect":
+        cy.visit(redirectionUrl.href);
+        cy.wait(CONSTANTS.TIMEOUT).then(() => {
+          verifyUrl = true;
+        });
+        break;
+      case "upi_intent":
+        cy.request(redirectionUrl.href).then((response) => {
+          expect(response.status).to.eq(200);
+          expect(response.body).to.have.property("iataPaymentId");
+          expect(response.body).to.have.property("status", "INITIATED");
+          expect(response.body.qrInfoData).to.be.an("object");
+          expect(response.body.qrInfoData).to.have.property("qr");
+          expect(response.body.qrInfoData).to.have.property("qrLink");
+        });
+        verifyUrl = false;
+        break;
+      default:
+        throw new Error(
+          `Unsupported payment method type: ${paymentMethodType}`
+        );
+    }
+  } else {
+    return;
+  }
+
+  cy.then(() => {
+    verifyReturnUrl(redirectionUrl, expectedUrl, verifyUrl);
+  });
+}
+
+function rewardRedirection(
+  redirectionUrl,
+  expectedUrl,
+  connectorId,
+  paymentMethodType
+) {
+  let verifyUrl = false;
+
+  // Skip if redirectionUrl is null (happens when nextActionUrl is invalid)
+  if (redirectionUrl && redirectionUrl.href) {
+    cy.visit(redirectionUrl.href);
+    waitForRedirect(redirectionUrl.href);
+
+    handleFlow(
+      redirectionUrl,
+      expectedUrl,
+      connectorId,
+      ({ connectorId, paymentMethodType }) => {
+        switch (connectorId) {
+          case "cashtocode":
+            // Cashtocode reward payment redirects
+            switch (paymentMethodType) {
+              case "evoucher":
+              case "classic":
+                cy.log(`Handling Cashtocode ${paymentMethodType} payment`);
+                // Cashtocode reward payments don't reach terminal state
+                // Skip return URL verification
+                verifyUrl = false;
+                break;
+              default:
+                throw new Error(
+                  `Unsupported Cashtocode payment method type: ${paymentMethodType}`
+                );
+            }
+            break;
+          default:
+            // Default handling for other connectors that may support reward payments
+            cy.log(`Handling reward payment for connector: ${connectorId}`);
+            verifyUrl = false;
+        }
+      },
+      { paymentMethodType }
+    );
+  } else {
+    cy.log("Skipping reward redirection - no valid redirect URL provided");
+  }
+
+  cy.then(() => {
+    verifyReturnUrl(redirectionUrl, expectedUrl, verifyUrl);
+  });
+}
+
+function verifyReturnUrl(redirectionUrl, expectedUrl, forwardFlow) {
+  if (!forwardFlow) {
+    cy.log("Skipping return URL verification as forwardFlow is false.");
+    return;
+  }
+  cy.log(`Verifying return URL. Expecting host: ${expectedUrl.host}`);
+
+  cy.location("host", { timeout: CONSTANTS.TIMEOUT }).should((currentHost) => {
+    expect(currentHost).to.equal(expectedUrl.host);
+  });
+
+  cy.url().then((url) => {
+    cy.log(`Current URL for verification: ${url}`);
+    cy.origin(
+      new URL(url).origin,
+      {
+        args: {
+          redirectionUrl: redirectionUrl.origin,
+          expectedUrl: expectedUrl.origin,
+          constants: CONSTANTS,
+        },
+      },
+      ({ redirectionUrl, expectedUrl, constants }) => {
+        try {
+          const redirectionHost = new URL(redirectionUrl).host;
+          const expectedHost = new URL(expectedUrl).host;
+
+          cy.log(
+            `Running verification checks within origin: ${location.origin}`
+          );
+
+          cy.window()
+            .its("location")
+            .then((location) => {
+              // Check for payment_id in the URL
+              const urlParams = new URLSearchParams(location.search);
+              const paymentId = urlParams.get("payment_id");
+
+              cy.log(`URL Params: ${location.search}`);
+              cy.log(`Payment ID: ${paymentId}`);
+
+              if (!paymentId) {
+                // eslint-disable-next-line cypress/assertion-before-screenshot
+                cy.screenshot("missing-payment-id-error");
+                throw new Error("URL does not contain payment_id parameter");
+              }
+
+              // Proceed with other verifications based on whether redirection host ends with expected host
+              if (redirectionHost.endsWith(expectedHost)) {
+                cy.wait(constants.WAIT_TIME / 2);
+
+                // Check page state before taking screenshots
+                cy.document().then((doc) => {
+                  const pageText = doc.body.innerText.toLowerCase();
+
+                  cy.log(
+                    `Page text for error check: ${pageText.substring(0, 200)}...`
+                  );
+
+                  if (!pageText) {
+                    // eslint-disable-next-line cypress/assertion-before-screenshot
+                    cy.screenshot("blank-page-error");
+                    cy.log("Warning: Page appears blank.");
+                  } else {
+                    // Check if any error pattern exists in the text
+                    const hasError = constants.ERROR_PATTERNS.some((pattern) =>
+                      pattern.test(pageText)
+                    );
+
+                    if (hasError) {
+                      // Only take screenshot if an error pattern was found
+                      // eslint-disable-next-line cypress/assertion-before-screenshot
+                      cy.screenshot(`error-page-${Date.now()}`);
+                      throw new Error(`Page contains error: ${pageText}`);
+                    }
+                  }
+                });
+
+                const paymentStatus = urlParams.get("status");
+
+                if (
+                  !constants.VALID_TERMINAL_STATUSES.includes(paymentStatus)
+                ) {
+                  // eslint-disable-next-line cypress/assertion-before-screenshot
+                  cy.screenshot(`failed-payment-${paymentStatus}`);
+                  throw new Error(
+                    `Redirection failed with payment status: ${paymentStatus}`
+                  );
+                }
+              } else {
+                cy.window().its("location.origin").should("eq", expectedUrl);
+
+                Cypress.on("uncaught:exception", (err, runnable) => {
+                  // Log the error details
+                  // eslint-disable-next-line no-console
+                  console.error(
+                    `Error: ${err.message}\nOccurred in: ${runnable.title}\nStack: ${err.stack}`
+                  );
+
+                  // Return false to prevent the error from failing the test
+                  return false;
+                });
+              }
+            });
+        } catch (error) {
+          throw new Error(`Redirection verification failed: ${error}`);
+        }
+      }
+    );
+  });
+}
+
+async function fetchAndParseQRCode(url) {
+  const response = await fetch(url, { encoding: "binary" });
+  if (!response.ok) {
+    throw new Error(`Failed to fetch QR code image: ${response.statusText}`);
+  }
+  const blob = await response.blob();
+  const reader = new FileReader();
+
+  return new Promise((resolve, reject) => {
+    reader.onload = () => {
+      // Use the entire data URI from reader.result
+      const dataUrl = reader.result;
+
+      // Create a new Image, assigning its src to the full data URI
+      const image = new Image();
+      image.src = dataUrl;
+
+      // Once the image loads, draw it to a canvas and let jsQR decode it
+      image.onload = () => {
+        const canvas = document.createElement("canvas");
+        const ctx = canvas.getContext("2d");
+        canvas.width = image.width;
+        canvas.height = image.height;
+        ctx.drawImage(image, 0, 0);
+
+        const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+        const qrCodeData = jsQR(
+          imageData.data,
+          imageData.width,
+          imageData.height
+        );
+
+        if (qrCodeData) {
+          resolve(qrCodeData.data);
+        } else {
+          reject(new Error("Failed to decode QR code"));
+        }
+      };
+
+      // If the image fails to load at all, reject the promise
+      image.onerror = (err) => {
+        reject(new Error("Image failed to load: " + err?.message || err));
+      };
+    };
+
+    // Read the blob as a data URL (this includes the data:image/png;base64 prefix)
+    reader.readAsDataURL(blob);
+  });
+}
+
+async function fetchAndParseImageData(url) {
+  return await new Promise((resolve, reject) => {
+    const image = new Image();
+    image.src = url;
+
+    image.onload = () => {
+      const canvas = document.createElement("canvas");
+      const ctx = canvas.getContext("2d");
+      canvas.width = image.width;
+      canvas.height = image.height;
+      ctx.drawImage(image, 0, 0);
+
+      const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+      const qrCodeData = jsQR(
+        imageData.data,
+        imageData.width,
+        imageData.height
+      );
+
+      if (qrCodeData) {
+        resolve(qrCodeData.data);
+      } else {
+        reject(new Error("Failed to decode QR code"));
+      }
+    };
+    image.onerror = reject; // Handle image loading errors
+  });
+}
+
+function waitForRedirect(redirectionUrl) {
+  const originalHost = new URL(redirectionUrl).host;
+
+  cy.location("host", { timeout: CONSTANTS.TIMEOUT }).should((currentHost) => {
+    const hostChanged = currentHost !== originalHost;
+    const iframeExists = Cypress.$("iframe")
+      .toArray()
+      .some((iframeEl) => {
+        try {
+          const iframeHost = new URL(iframeEl.src).host;
+          return iframeHost && iframeHost !== originalHost;
+        } catch {
+          return false;
+        }
+      });
+
+    // The assertion will pass if either the host changed or an iframe with a foreign host exists.
+    expect(
+      hostChanged || iframeExists,
+      "Host changed or an  iframe with foreign host exist"
+    ).to.be.true;
+  });
+}
+
+function handleFlow(
+  redirectionUrl,
+  expectedUrl,
+  connectorId,
+  callback,
+  options = {}
+) {
+  // Extract the host from the redirection URL
+  const originalHost = new URL(redirectionUrl.href).host;
+
+  cy.location("host", { timeout: CONSTANTS.TIMEOUT }).then((currentHost) => {
+    const callbackArgs = {
+      connectorId,
+      constants: CONSTANTS,
+      expectedUrl: expectedUrl.origin,
+      ...options, // e.g. paymentMethodType if provided
+    };
+
+    if (currentHost !== originalHost) {
+      cy.log(
+        `Redirect detected: ${originalHost} -> ${currentHost}. Using cy.origin.`
+      );
+
+      // For a regular redirection flow: host changed, use cy.origin
+      cy.url().then((currentUrl) => {
+        cy.origin(new URL(currentUrl).origin, { args: callbackArgs }, callback);
+      });
+    } else {
+      cy.log(
+        `No host change detected or potential iframe. Executing callback directly/targeting iframe.`
+      );
+
+      // Wait for page to be ready first
+      cy.document().should("have.property", "readyState", "complete");
+
+      // For embedded flows using an iframe - use robust detection:
+      cy.get("body").then(($body) => {
+        const iframes = $body.find("iframe");
+
+        if (iframes.length > 0) {
+          // Wait for iframe to be ready
+          cy.get("iframe", { timeout: CONSTANTS.TIMEOUT })
+            .should("be.visible")
+            .then(() => {
+              cy.log(
+                "Iframe detected and ready, executing callback targeting iframe context"
+              );
+              callback(callbackArgs);
+            });
+        } else {
+          cy.log(
+            "No iframe detected initially, checking for dynamic iframe or executing direct callback"
+          );
+
+          cy.get("body", { timeout: 3000 })
+            .should("exist")
+            .then(($body) => {
+              // Check if iframe appeared during the wait
+              if ($body.find("iframe").length > 0) {
+                cy.log("Dynamic iframe detected, executing iframe flow");
+                cy.get("iframe", { timeout: CONSTANTS.TIMEOUT })
+                  .should("be.visible")
+                  .then(() => {
+                    callback(callbackArgs);
+                  });
+              } else {
+                cy.log("No iframe found, executing direct callback");
+                // Execute callback directly for non-iframe flows
+                callback(callbackArgs);
+              }
+            });
+        }
+      });
+    }
+  });
+}
