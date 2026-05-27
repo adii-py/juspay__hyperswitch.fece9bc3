@@ -237,7 +237,7 @@ pub async fn payment_method_update_api(
         flow,
         state,
         &req,
-        payload,
+payload,
         |state, auth: auth::AuthenticationData, req, _| {
             payment_methods_routes::update_payment_method(
                 state,
@@ -430,7 +430,6 @@ pub async fn migrate_payment_methods(
             async move {
                 let (key_store, merchant_account) =
                     get_merchant_account(&state, &merchant_id).await?;
-                // Create customers if they are not already present
                 let platform = domain::Platform::new(
                     merchant_account.clone(),
                     key_store.clone(),
@@ -440,12 +439,9 @@ pub async fn migrate_payment_methods(
                 );
 
                 let mut mca_cache = HashMap::new();
-                // pass form-level mca id(s) so connector_customer_id is stored even when the
-                // CSV has no merchant_connector_id(s) column
                 let customers = Vec::<PaymentMethodCustomerMigrate>::foreign_try_from((
                     &req,
                     merchant_id.clone(),
-                    merchant_connector_ids.as_ref(),
                 ))
                 .map_err(|e| errors::ApiErrorResponse::InvalidRequestData {
                     message: e.to_string(),
