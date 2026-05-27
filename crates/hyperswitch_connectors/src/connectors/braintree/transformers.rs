@@ -97,7 +97,7 @@ pub struct NetworkTokenData {
     #[serde(skip_serializing_if = "Option::is_none")]
     e_commerce_indicator: Option<String>,
     expiration_month: Secret<String>,
-    expiration_year: Secret<String>,
+expiration_year: Secret<String>,
     number: cards::CardNumber,
     origin_details: NetworkTokenOriginDetailsInput,
 }
@@ -300,24 +300,6 @@ pub struct VaultTransactionBody {
     #[serde(skip_serializing_if = "Option::is_none")]
     customer_details: Option<CustomerBody>,
     order_id: String,
-    payment_initiator: PaymentInitiatorType,
-}
-
-#[derive(Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct MandateTransactionBody {
-    amount: StringMajorUnit,
-    merchant_account_id: Secret<String>,
-    channel: String,
-    order_id: String,
-    payment_initiator: PaymentInitiatorType,
-}
-
-#[derive(Debug, Serialize)]
-#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
-pub enum PaymentInitiatorType {
-    Unscheduled,
-    RecurringFirst,
 }
 
 #[derive(Debug, Serialize)]
@@ -325,7 +307,6 @@ pub enum PaymentInitiatorType {
 pub enum TransactionBody {
     Regular(RegularTransactionBody),
     Vault(VaultTransactionBody),
-    Mandate(MandateTransactionBody),
 }
 
 #[derive(Debug, Serialize)]
@@ -360,12 +341,12 @@ impl
                 true => CHARGE_CREDIT_CARD_MUTATION.to_string(),
                 false => AUTHORIZE_CREDIT_CARD_MUTATION.to_string(),
             },
-            TransactionBody::Mandate(MandateTransactionBody {
+            TransactionBody::Regular(RegularTransactionBody {
                 amount: item.amount.to_owned(),
                 merchant_account_id: metadata.merchant_account_id,
                 channel: CHANNEL_CODE.to_string(),
+                customer_details: None,
                 order_id: item.router_data.connector_request_reference_id.clone(),
-                payment_initiator: PaymentInitiatorType::Unscheduled,
             }),
         );
         Ok(Self {
@@ -538,6 +519,11 @@ impl TryFrom<&BraintreeRouterData<&types::PaymentsAuthorizeRouterData>>
                                 payment_method_id: payment_method_id.clone().into(),
                                 transaction: WalletTransactionBody {
                                     amount: item.amount.clone(),
+                                    merchant_account_id: metadata.merchant_account_id,
+                                    order_id: item
+                                        .router_data
+                                        .connector_request_reference_id
+                                        .clone(),
                                     merchant_account_id: metadata.merchant_account_id,
                                     order_id: item
                                         .router_data
@@ -2315,7 +2301,7 @@ impl<F, T> TryFrom<ResponseRouterData<F, BraintreeCancelResponse, T, PaymentsRes
                     Ok(PaymentsResponseData::TransactionResponse {
                         resource_id: ResponseId::NoResponseId,
                         redirection_data: Box::new(None),
-                        mandate_reference: Box::new(None),
+mandate_reference: Box::new(None),
                         connector_metadata: None,
                         network_txn_id: None,
                         connector_response_reference_id: None,
@@ -2544,7 +2530,6 @@ impl
                         .ok()
                         .map(|email| CustomerBody { email }),
                     order_id: item.router_data.connector_request_reference_id.clone(),
-                    payment_initiator: PaymentInitiatorType::RecurringFirst,
                 }),
             )
         } else {
@@ -2657,7 +2642,6 @@ impl TryFrom<&BraintreeRouterData<&types::PaymentsCompleteAuthorizeRouterData>>
                         .ok()
                         .map(|email| CustomerBody { email }),
                     order_id: item.router_data.connector_request_reference_id.clone(),
-                    payment_initiator: PaymentInitiatorType::RecurringFirst,
                 }),
             )
         } else {
