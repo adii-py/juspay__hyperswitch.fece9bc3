@@ -676,7 +676,7 @@ where
 }
 
 pub async fn should_call_unified_connector_service_for_webhooks(
-    state: &SessionState,
+state: &SessionState,
     processor: &Processor,
     connector_name: &str,
     merchant_connector_id: Option<&id_type::MerchantConnectorAccountId>,
@@ -1212,18 +1212,6 @@ pub fn build_unified_connector_service_payment_method(
             hyperswitch_domain_models::payment_method_data::BankTransferData::Pse {} =>
                 Ok(payments_grpc::PaymentMethod {
                         payment_method: Some(PaymentMethod::Pse(payments_grpc::Pse {})),
-                    }),
-            hyperswitch_domain_models::payment_method_data::BankTransferData::InstantBankTransfer {} =>
-                Ok(payments_grpc::PaymentMethod {
-                        payment_method: Some(PaymentMethod::InstantBankTransfer(payments_grpc::InstantBankTransfer {})),
-                    }),
-            hyperswitch_domain_models::payment_method_data::BankTransferData::InstantBankTransferFinland {} =>
-                Ok(payments_grpc::PaymentMethod {
-                        payment_method: Some(PaymentMethod::InstantBankTransferFinland(payments_grpc::InstantBankTransferFinland {})),
-                    }),
-            hyperswitch_domain_models::payment_method_data::BankTransferData::InstantBankTransferPoland {} =>
-                Ok(payments_grpc::PaymentMethod {
-                        payment_method: Some(PaymentMethod::InstantBankTransferPoland(payments_grpc::InstantBankTransferPoland {})),
                     }),
         },
         hyperswitch_domain_models::payment_method_data::PaymentMethodData::PayLater(
