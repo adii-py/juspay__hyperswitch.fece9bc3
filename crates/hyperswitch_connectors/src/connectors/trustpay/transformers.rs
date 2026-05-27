@@ -1465,7 +1465,7 @@ impl TryFrom<PaymentsPreprocessingResponseRouterData<TrustpayCreateIntentRespons
 pub(crate) fn get_apple_pay_session<F, T>(
     instance_id: String,
     secrets: &SdkSecretInfo,
-    apple_pay_init_result: TrustpayApplePayResponse,
+apple_pay_init_result: TrustpayApplePayResponse,
     item: ResponseRouterData<F, TrustpayCreateIntentResponse, T, PaymentsResponseData>,
 ) -> Result<RouterData<F, T, PaymentsResponseData>, error_stack::Report<errors::ConnectorError>> {
     Ok(RouterData {
@@ -1671,7 +1671,7 @@ impl<F> TryFrom<&TrustpayRouterData<&RefundsRouterData<F>>> for TrustpayRefundRe
     fn try_from(item: &TrustpayRouterData<&RefundsRouterData<F>>) -> Result<Self, Self::Error> {
         let amount = item.amount.to_owned();
         match item.router_data.payment_method {
-            enums::PaymentMethod::BankRedirect | enums::PaymentMethod::BankTransfer => {
+            enums::PaymentMethod::BankRedirect => {
                 let auth = TrustpayAuthType::try_from(&item.router_data.connector_auth_type)
                     .change_context(errors::ConnectorError::FailedToObtainAuthType)?;
                 Ok(Self::BankRedirectRefund(Box::new(
