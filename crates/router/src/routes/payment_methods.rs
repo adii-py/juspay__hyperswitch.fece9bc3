@@ -87,14 +87,19 @@ pub async fn create_payment_method_api(
         allow_connected_scope_operation: true,
         allow_platform_self_operation: true,
     };
-    let (auth_type, _api_key_type) = match auth::check_internal_api_key_auth_no_client_secret(
-        req.headers(),
-        api_auth,
-        state.conf.internal_merchant_id_profile_id_auth.clone(),
-    ) {
-        Ok(auth) => auth,
-        Err(err) => return api::log_and_return_error_response(error_stack::report!(err)),
+    let jwt_auth = auth::JWTAuth {
+        permission: Permission::MerchantCustomerRead,
     };
+    let (auth_type, _api_key_type) =
+        match auth::check_internal_api_key_or_dashboard_auth_no_client_secret(
+            req.headers(),
+            api_auth,
+            jwt_auth,
+            state.conf.internal_merchant_id_profile_id_auth.clone(),
+        ) {
+            Ok(auth) => auth,
+            Err(err) => return api::log_and_return_error_response(error_stack::report!(err)),
+        };
 
     Box::pin(api::server_wrap(
         flow,
@@ -278,6 +283,8 @@ pub async fn payment_method_retrieve_api(
         state.conf.internal_merchant_id_profile_id_auth.clone(),
     ) {
         Ok(auth) => auth,
+        Err(err) => return api::log_and_return_error_response(error_stack::report!(err)),
+    };
         Err(err) => return api::log_and_return_error_response(error_stack::report!(err)),
     };
 
@@ -648,7 +655,7 @@ pub async fn save_payment_method_api(
 
                 cards::add_payment_method_data(
                     state,
-                    req,
+req,
                     auth.platform.get_provider().clone(),
                     auth.platform.get_initiator().cloned(),
                     pm_id,
@@ -882,21 +889,14 @@ pub async fn list_customer_payment_method_api(
         allow_connected_scope_operation: true,
         allow_platform_self_operation: true,
     };
-    let jwt_auth = auth::JWTAuth {
-        permission: Permission::MerchantCustomerRead,
-        allow_connected: true,
-        allow_platform: true,
+    let (auth_type, api_key_type) = match auth::check_internal_api_key_auth_no_client_secret(
+        req.headers(),
+        api_auth,
+        state.conf.internal_merchant_id_profile_id_auth.clone(),
+    ) {
+        Ok(auth) => auth,
+        Err(err) => return api::log_and_return_error_response(error_stack::report!(err)),
     };
-    let (auth_type, api_key_type) =
-        match auth::check_internal_api_key_or_dashboard_auth_no_client_secret(
-            req.headers(),
-            api_auth,
-            jwt_auth,
-            state.conf.internal_merchant_id_profile_id_auth.clone(),
-        ) {
-            Ok(auth) => auth,
-            Err(err) => return api::log_and_return_error_response(error_stack::report!(err)),
-        };
 
     Box::pin(api::server_wrap(
         flow,
