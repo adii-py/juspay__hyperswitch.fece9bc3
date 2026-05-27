@@ -158,7 +158,6 @@ pub struct AdditionalData {
     refusal_reason_raw: Option<String>,
     refusal_code_raw: Option<String>,
     //FPAN Gpay
-    #[serde(flatten)]
     paymentdatasource: Option<AdyenPaymentDataSource>,
     merchant_advice_code: Option<String>,
     #[serde(flatten)]
@@ -170,9 +169,8 @@ pub struct AdditionalData {
 
 #[derive(Clone, Default, Debug, Serialize, Deserialize)]
 struct AdyenPaymentDataSource {
-    #[serde(rename = "paymentdatasource.type")]
+    #[serde(rename = "type")]
     data_type: String,
-    #[serde(rename = "paymentdatasource.tokenized")]
     tokenized: String,
 }
 
