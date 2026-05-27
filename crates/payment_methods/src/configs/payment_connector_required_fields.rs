@@ -1550,7 +1550,7 @@ fn get_cards_required_fields() -> HashMap<Connector, RequiredFieldFinal> {
         ),
         (Connector::Iatapay, fields(vec![], vec![], vec![])),
         (
-            Connector::Mollie,
+Connector::Mollie,
             fields(
                 vec![],
                 vec![],
@@ -1859,14 +1859,8 @@ fn get_bank_redirect_required_fields(
                         vec![],
                         vec![
                             RequiredField::Email,
-                            RequiredField::BillingFirstName(
-                                "billing_first_name",
-                                FieldType::UserBillingName,
-                            ),
-                            RequiredField::BillingLastName(
-                                "billing_last_name",
-                                FieldType::UserBillingName,
-                            ),
+                            RequiredField::BillingUserFirstName,
+                            RequiredField::BillingUserLastName,
                         ],
                         vec![],
                     ),
@@ -1900,14 +1894,6 @@ fn get_bank_redirect_required_fields(
                         vec![
                             RequiredField::BillingAddressCountries(vec!["ALL"]),
                             RequiredField::Email,
-                            RequiredField::BillingFirstName(
-                                "billing_first_name",
-                                FieldType::UserBillingName,
-                            ),
-                            RequiredField::BillingLastName(
-                                "billing_last_name",
-                                FieldType::UserBillingName,
-                            ),
                         ],
                         vec![],
                     ),
