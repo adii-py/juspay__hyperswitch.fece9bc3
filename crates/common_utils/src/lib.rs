@@ -406,3 +406,6 @@ mod nanoid_tests {
 /// including response structures and token generation utilities.
 #[cfg(all(feature = "v2", feature = "tokenization_v2"))]
 pub mod tokenization;
+
+#[cfg(test)]
+mod pilot_pr_11648_tests;
