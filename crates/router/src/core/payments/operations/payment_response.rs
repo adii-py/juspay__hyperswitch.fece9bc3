@@ -1736,7 +1736,7 @@ impl<F: Clone> PostUpdateTracker<F, PaymentData<F>, types::SetupMandateRequestDa
         .await?;
 
         payment_data.payment_method_info = if let Some(payment_method_id) = &payment_method_id {
-            match state
+match state
                 .store
                 .find_payment_method(
                     platform.get_provider().get_key_store(),
@@ -2035,8 +2035,6 @@ async fn payment_response_update_tracker<F: Clone, T: types::Capturable>(
         )
         .await?;
 
-    payment_data.whole_connector_response = router_data.raw_connector_response.clone();
-
     let payment_method_status = router_data.payment_method_status;
 
     // TODO: refactor of gsm_error_category with respective feature flag
@@ -2136,6 +2134,218 @@ async fn payment_response_update_tracker<F: Clone, T: types::Capturable>(
                             payments_helpers::get_unified_translation(
                                 state,
                                 unified_code.to_owned(),
+                                unified_message.to_owned(),
+                                locale_str.to_owned(),
+                            )
+                            .await
+                        })
+                        .await;
+                    let error_object = ErrorObject::new(
+                        err.code.clone(),
+                        err.message.clone(),
+                        unified_code,
+                        unified_message,
+                        unified_translated_message,
+                        err.reason.clone(),
+                        err.attempt_status.unwrap_or_else(|| {
+                            payment_data.payment_attempt.status.to_string()
+                        }),
+                        Some(gsm_error_category.clone()),
+                        merchant_advice,
+                    );
+                    let attempt_update = storage::PaymentAttemptUpdate::ErrorUpdate {
+                        connector: None,
+                        status: err.status,
+                        error_code: Some(err.code),
+                        error_message: Some(err.message),
+                        error_reason: err.reason,
+                        amount_capturable: err.amount_capturable,
+                        updated_by: processor.get_account().storage_scheme.to_string(),
+                        authentication_type: None,
+                        error_step: err.error_step,
+                        unified_code: Some(error_object.unified_code.clone()),
+                        unified_message: Some(error_object.unified_message.clone()),
+                        connector_transaction_id: err.connector_transaction_id,
+                        connector_mandate_detail: err.connector_mandate_detail,
+                        payment_method_id: err.payment_method_id,
+                        payment_method_data: err.payment_method_data,
+                        pre_processing_step_id: err.pre_processing_step_id,
+                        connector_response_reference_id: err.connector_response_reference_id,
+                        incremental_authorization_allowed: err.incremental_authorization_allowed,
+                        charges: err.charges,
+                        net_amount: err.net_amount,
+                        external_authentication_details: err.external_authentication_details,
+                        external_three_ds_authentication_requested: err
+                            .external_three_ds_authentication_requested,
+                        frm_metadata: err.frm_metadata,
+                        merchant_decision: err.merchant_decision,
+                        connector_metadata: err.connector_metadata,
+                        connector_mandate_id: err.connector_mandate_id,
+                        card_discovery: err.card_discovery,
+                        payment_method_subtype: err.payment_method_subtype,
+                    };
+                    (
+                        None,
+                        Some(attempt_update),
+                        Some(error_object.get_error_category()),
+                    )
+                }
+            };
+            (capture_update, attempt_update, gsm_error_category)
+        }
+        Ok(resp) => {
+            let auth_update = if Some(router_data.auth_type)
+                != payment_data.payment_attempt.authentication_type
+            {
+                Some(router_data.auth_type)
+            } else {
+                None
+            };
+            let (capture_update, attempt_update, gsm_error_category) = match payment_data
+                .multiple_capture_data
+            {
+                Some(multiple_capture_data) => {
+                    let capture_update = storage::CaptureUpdate::ErrorUpdate {
+                        status: match resp.status_code {
+                            500..=511 => enums::CaptureStatus::Pending,
+                            _ => enums::CaptureStatus::Failed,
+                        },
+                        error_code: Some(resp.code),
+                        error_message: Some(resp.message),
+                        error_reason: resp.reason,
+                    };
+                    let capture_update_list = vec![(
+                        multiple_capture_data.get_latest_capture().clone(),
+                        capture_update,
+                    )];
+                    (
+                        Some((multiple_capture_data, capture_update_list)),
+                        auth_update.map(|auth_type| {
+                            storage::PaymentAttemptUpdate::AuthenticationTypeUpdate {
+                                authentication_type: auth_type,
+                                updated_by: processor.get_account().storage_scheme.to_string(),
+                            }
+                        }),
+                        None,
+                    )
+                }
+                None => {
+                    let sub_flow = core_utils::get_flow_name::<F>()?;
+
+                    let card_network = payment_data.payment_attempt.extract_card_network();
+
+                    // GSM lookup for error object construction
+                    let option_gsm = payments_helpers::get_gsm_record(
+                        state,
+                        router_data.connector.to_string(),
+                        consts::PAYMENT_FLOW_STR,
+                        &sub_flow,
+                        Some(resp.code.clone()),
+                        Some(resp.message.clone()),
+                        resp.network_decline_code.clone(),
+                        card_network.clone(),
+                    )
+                    .await;
+
+                    let gsm_unified_code =
+                        option_gsm.as_ref().and_then(|gsm| gsm.unified_code.clone());
+                    let gsm_unified_message = option_gsm
+                        .as_ref()
+                        .and_then(|gsm| gsm.unified_message.clone());
+                    let gsm_standardised_code =
+                        option_gsm.as_ref().and_then(|gsm| gsm.standardised_code);
+                    let gsm_description =
+                        option_gsm.as_ref().and_then(|gsm| gsm.description.clone());
+                    let gsm_user_guidance_message = option_gsm
+                        .as_ref()
+                        .and_then(|gsm| gsm.user_guidance_message.clone());
+
+                    // For MIT transactions, lookup recommended action and description from merchant_advice_codes config
+                    let merchant_advice = payments_helpers::get_merchant_advice_code_config(
+                        &state.conf.merchant_advice_codes,
+                        payment_data.payment_intent.off_session,
+                        card_network.clone(),
+                        resp.network_advice_code.clone(),
+                    );
+
+                    let (unified_code, unified_message) = if let Some((code, message)) =
+                        gsm_unified_code.as_ref().zip(gsm_unified_message.as_ref())
+                    {
+                        (code.to_owned(), message.to_owned())
+                    } else {
+                        (
+                            consts::DEFAULT_UNIFIED_ERROR_CODE.to_owned(),
+                            consts::DEFAULT_UNIFIED_ERROR_MESSAGE.to_owned(),
+                        )
+                    };
+                    let unified_translated_message = locale
+                        .as_ref()
+                        .async_and_then(|locale_str| async {
+                            payments_helpers::get_unified_translation(
+                                state,
+                                unified_code.to_owned(),
+                                unified_message.to_owned(),
+                                locale_str.to_owned(),
+                            )
+                            .await
+                        })
+                        .await;
+                    let error_object = ErrorObject::new(
+                        resp.code.clone(),
+                        resp.message.clone(),
+                        unified_code,
+                        unified_message,
+                        unified_translated_message,
+                        resp.reason.clone(),
+                        resp.attempt_status.unwrap_or_else(|| {
+                            payment_data.payment_attempt.status.to_string()
+                        }),
+                        Some(gsm_error_category.clone()),
+                        merchant_advice,
+                    );
+                    let attempt_update = storage::PaymentAttemptUpdate::ErrorUpdate {
+                        connector: None,
+                        status: resp.status,
+                        error_code: Some(resp.code),
+                        error_message: Some(resp.message),
+                        error_reason: resp.reason,
+                        amount_capturable: resp.amount_capturable,
+                        updated_by: processor.get_account().storage_scheme.to_string(),
+                        authentication_type: None,
+                        error_step: resp.error_step,
+                        unified_code: Some(error_object.unified_code.clone()),
+                        unified_message: Some(error_object.unified_message.clone()),
+                        connector_transaction_id: resp.connector_transaction_id,
+                        connector_mandate_detail: resp.connector_mandate_detail,
+                        payment_method_id: resp.payment_method_id,
+                        payment_method_data: resp.payment_method_data,
+                        pre_processing_step_id: resp.pre_processing_step_id,
+                        connector_response_reference_id: resp.connector_response_reference_id,
+                        incremental_authorization_allowed: resp.incremental_authorization_allowed,
+                        charges: resp.charges,
+                        net_amount: resp.net_amount,
+                        external_authentication_details: resp.external_authentication_details,
+                        external_three_ds_authentication_requested: resp
+                            .external_three_ds_authentication_requested,
+                        frm_metadata: resp.frm_metadata,
+                        merchant_decision: resp.merchant_decision,
+                        connector_metadata: resp.connector_metadata,
+                        connector_mandate_id: resp.connector_mandate_id,
+                        card_discovery: resp.card_discovery,
+                        payment_method_subtype: resp.payment_method_subtype,
+                    };
+                    (
+                        None,
+                        Some(attempt_update),
+                        Some(error_object.get_error_category()),
+                    )
+                }
+            };
+            (capture_update, attempt_update, gsm_error_category)
+        }
+    };
+    Ok(())
+}
                                 unified_message.to_owned(),
                                 locale_str.to_owned(),
                             )
