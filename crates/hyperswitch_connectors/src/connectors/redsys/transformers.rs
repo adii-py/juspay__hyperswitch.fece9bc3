@@ -1694,7 +1694,7 @@ impl TryFrom<&RedsysRouterData<&PaymentsCancelRouterData>> for RedsysTransaction
     fn try_from(item: &RedsysRouterData<&PaymentsCancelRouterData>) -> Result<Self, Self::Error> {
         let auth = RedsysAuthType::try_from(&item.router_data.connector_auth_type)?;
         let redsys_cancel_request = RedsysOperationRequest {
-            ds_merchant_amount: item.amount.clone(),
+ds_merchant_amount: item.amount.clone(),
             ds_merchant_currency: item.currency.iso_4217().to_owned(),
             ds_merchant_merchantcode: auth.merchant_id.clone(),
             ds_merchant_order: item.router_data.request.connector_transaction_id.clone(),
@@ -2143,31 +2143,6 @@ pub struct SyncErrorCode {
     ds_errorcode: String,
 }
 
-#[derive(Debug, Deserialize, Serialize)]
-#[serde(rename_all = "lowercase")]
-pub enum DsState {
-    /// Requested
-    S,
-    /// Authorizing
-    P,
-    /// Authenticating
-    A,
-    /// Completed
-    F,
-    /// No response / Technical Error
-    T,
-    /// Transfer, direct debit, or PayPal in progress
-    E,
-    /// Direct debit downloaded.
-    D,
-    /// Online transfer
-    L,
-    /// Redirected to a wallet
-    W,
-    /// Redirected to Iupay
-    O,
-}
-
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub struct RedsysSyncResponseData {
@@ -2175,6 +2150,7 @@ pub struct RedsysSyncResponseData {
     ds_currency: Option<String>,
     ds_order: String,
     ds_response: Option<DsResponse>,
+}
     ds_securepayment: Option<String>,
     ds_state: Option<DsState>,
     ds_transactiontype: String,
