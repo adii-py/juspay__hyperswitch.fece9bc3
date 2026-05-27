@@ -1,3 +1,4 @@
+<source_code>
 use std::vec::IntoIter;
 
 use common_utils::{ext_traits::Encode, types::MinorUnit};
@@ -81,8 +82,8 @@ where
 
     #[cfg(feature = "v1")]
     let is_no_three_ds_payment = matches!(
-        router_data.auth_type,
-        storage_enums::AuthenticationType::NoThreeDs
+        payment_data.get_payment_attempt().authentication_type,
+        Some(storage_enums::AuthenticationType::NoThreeDs)
     );
 
     #[cfg(feature = "v2")]
@@ -276,6 +277,7 @@ pub async fn get_merchant_max_auto_retries_enabled(
         .await
         .change_context(errors::ApiErrorResponse::InternalServerError)
         .and_then(|retries_config| {
+</source_code>
             retries_config
                 .config
                 .parse::<i32>()
