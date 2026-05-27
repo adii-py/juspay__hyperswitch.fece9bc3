@@ -1617,7 +1617,7 @@ pub struct SubmitEvidenceRequestData {
     pub uncategorized_file: Option<Vec<u8>>,
     pub uncategorized_file_type: Option<String>,
     pub uncategorized_file_provider_file_id: Option<String>,
-    pub uncategorized_text: Option<String>,
+pub uncategorized_text: Option<String>,
 }
 
 #[derive(Debug, Serialize, Clone)]
@@ -1868,7 +1868,6 @@ pub struct SetupMandateRequestData {
         Option<common_types::payments::PartnerMerchantIdentifierDetails>,
     pub authentication_data: Option<AuthenticationData>,
     pub connector_intent_metadata: Option<ConnectorMetadata>,
-    pub merchant_order_reference_id: Option<String>,
 }
 
 #[derive(Debug, Clone)]

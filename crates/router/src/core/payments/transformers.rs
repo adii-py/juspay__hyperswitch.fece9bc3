@@ -1379,6 +1379,7 @@ pub async fn construct_payment_router_data_for_sdk_session<'a>(
         status: enums::AttemptStatus::Started,
         payment_method: enums::PaymentMethod::Wallet,
         payment_method_type: Some(enums::PaymentMethodType::GooglePay),
+<source_code>
         connector_auth_type: auth_type,
         description: payment_data
             .payment_intent
@@ -1583,7 +1584,6 @@ pub async fn construct_payment_router_data_for_setup_mandate<'a>(
         authentication_data: None,
         feature_metadata: None,
         connector_intent_metadata: None,
-        merchant_order_reference_id: None,
     };
     let connector_mandate_request_reference_id = payment_data
         .payment_attempt
@@ -1779,6 +1779,7 @@ where
         .attach_printable_lazy(|| format!("unable to parse connector name {connector_id:?}"))?;
 
     let connector_api_version = if supported_connector.contains(&connector_enum) {
+</source_code>
         state
             .store
             .find_config_by_key(&format!("connector_api_version_{connector_id}"))
@@ -5983,7 +5984,7 @@ impl<F: Clone> TryFrom<PaymentAdditionalData<'_, F>> for types::PaymentsSessionD
             country: payment_data.address.get_payment_method_billing().and_then(
                 |billing_address| {
                     billing_address
-                        .address
+.address
                         .as_ref()
                         .and_then(|address| address.country)
                 },
@@ -6193,11 +6194,6 @@ impl<F: Clone> TryFrom<PaymentAdditionalData<'_, F>> for types::SetupMandateRequ
 
         let billing_descriptor = payment_data.payment_intent.get_billing_descriptor();
 
-        let merchant_order_reference_id = payment_data
-            .payment_intent
-            .merchant_order_reference_id
-            .clone();
-
         Ok(Self {
             currency: payment_data.currency,
             confirm: true,
@@ -6276,7 +6272,6 @@ impl<F: Clone> TryFrom<PaymentAdditionalData<'_, F>> for types::SetupMandateRequ
                         .attach_printable("Failed parsing ConnectorMetadata")
                 })
                 .transpose()?,
-            merchant_order_reference_id,
         })
     }
 }

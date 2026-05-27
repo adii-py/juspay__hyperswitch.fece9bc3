@@ -533,25 +533,11 @@ pub struct SantanderTime {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct SantanderPixAutomaticoErrorItem {
+pub struct SantanderPixAutomaticoErrorResponse {
     pub code: i32,
     pub message: String,
     pub level: String,
     pub description: String,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct SantanderPixAutomaticoErrorVariant1 {
-    pub errors: Vec<SantanderPixAutomaticoErrorItem>,
-}
-
-#[derive(Debug, Serialize, Deserialize)]
-#[serde(untagged)]
-pub enum SantanderPixAutomaticoErrorResponse {
-    // Pix Automatico API returns errors in an array format
-    PixAutomaticoVariant1(SantanderPixAutomaticoErrorVariant1),
-    // Pix Automatico API returns 401 Unauthorized when access token is expired (single object)
-    PixAutomaticoVariant2(SantanderPixAutomaticoErrorItem),
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -559,7 +545,7 @@ pub enum SantanderPixAutomaticoErrorResponse {
 pub enum SantanderErrorResponse {
     PixQrCode(SantanderPixQRCodeErrorResponse),
     Boleto(SantanderBoletoErrorResponse),
-    // Pix Automatico API error responses
+    // Pix Automatico API returns 401 Unauthorized when access token is expired
     PixAutomatico(SantanderPixAutomaticoErrorResponse),
     Generic(SantanderGenericErrorResponse),
 }
