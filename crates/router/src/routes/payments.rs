@@ -3366,6 +3366,7 @@ pub async fn payments_start_redirection(
         id: global_payment_id.clone(),
     };
 
+<source_code>
     let internal_payload = internal_payload_types::PaymentsGenericRequestWithResourceId {
         global_payment_id: global_payment_id.clone(),
         payload: payment_start_redirection_request.clone(),
@@ -3782,6 +3783,7 @@ pub async fn payments_status_with_gateway_creds(
     tracing::Span::current().record("payment_id", global_payment_id.get_string_repr());
 
     let internal_payload = internal_payload_types::PaymentsGenericRequestWithResourceId {
+</source_code>
         global_payment_id,
         payload: payload.into_inner(),
     };
