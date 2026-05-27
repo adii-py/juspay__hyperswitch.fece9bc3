@@ -4765,7 +4765,7 @@ fn get_pm_list_context(
                     storage_type,
                 )),
             })
-        }
+}
         Some(domain::payment_method_data::PaymentMethodsData::WalletDetails(_))
         | Some(domain::payment_method_data::PaymentMethodsData::NetworkToken(_))
         | None => Some(PaymentMethodListContext::TemporaryToken {
@@ -5065,32 +5065,6 @@ pub async fn retrieve_payment_method(
         None,
     )
     .map(services::ApplicationResponse::Json)
-}
-
-#[cfg(all(feature = "v2", feature = "olap"))]
-#[instrument(skip_all)]
-pub async fn retrieve_payment_method_olap(
-    state: SessionState,
-    pm: api::PaymentMethodId,
-    profile: domain::Profile,
-    platform: domain::Platform,
-) -> RouterResponse<api::PaymentMethodDetailsResponse> {
-    let response = Box::pin(retrieve_payment_method(
-        state,
-        pm,
-        profile,
-        platform,
-        enums::ApiKeyType::External,
-        false,
-    ))
-    .await?
-    .get_json_body()
-    .change_context(errors::ApiErrorResponse::InternalServerError)
-    .attach_printable("Failed to get payment method response body")?;
-
-    Ok(services::ApplicationResponse::Json(
-        api::PaymentMethodDetailsResponse::from(response),
-    ))
 }
 
 #[cfg(feature = "v2")]

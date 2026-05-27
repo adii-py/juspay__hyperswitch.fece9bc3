@@ -1399,7 +1399,7 @@ impl Customers {
                 .service(web::resource("").route(web::post().to(customers::customers_create)))
                 .service(
                     web::resource("/{id}")
-                        .route(web::put().to(customers::customers_update))
+.route(web::put().to(customers::customers_update))
                         .route(web::get().to(customers::customers_retrieve))
                         .route(web::delete().to(customers::customers_delete)),
                 )
@@ -1605,10 +1605,6 @@ impl PaymentMethods {
                         payment_methods::list_countries_currencies_for_connector_payment_method,
                     ),
                 ));
-            route = route.service(
-                web::resource("/{id}/details")
-                    .route(web::get().to(payment_methods::payment_method_retrieve_olap_api)),
-            );
         }
         #[cfg(feature = "oltp")]
         {
