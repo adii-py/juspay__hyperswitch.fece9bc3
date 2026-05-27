@@ -784,7 +784,7 @@ pub struct OrderInformation {
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Amount {
-    total_amount: StringMajorUnit,
+total_amount: StringMajorUnit,
     currency: api_models::enums::Currency,
 }
 
@@ -994,11 +994,7 @@ impl
                         None,
                         None,
                         Some(CybersourceAuthorizationOptions {
-                            initiator: Some(CybersourcePaymentInitiator {
-                                initiator_type: Some(CybersourcePaymentInitiatorTypes::Merchant),
-                                credential_stored_on_file: None,
-                                stored_credential_used: Some(true),
-                            }),
+                            initiator: None,
                             merchant_initiated_transaction: Some(MerchantInitiatedTransaction {
                                 reason: None,
                                 original_authorized_amount,
