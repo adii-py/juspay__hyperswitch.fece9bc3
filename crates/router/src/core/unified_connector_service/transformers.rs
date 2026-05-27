@@ -720,6 +720,7 @@ impl transformers::ForeignTryFrom<&RouterData<PSync, PaymentsSyncData, PaymentsR
                 .payment_experience
                 .map(payments_grpc::PaymentExperience::foreign_from)
                 .map(Into::into),
+            attempt_status: Some(payments_grpc::PaymentStatus::foreign_from(router_data.status).into()),
         })
     }
 }
@@ -783,6 +784,41 @@ impl
             connector_feature_data: None,
             test_mode: router_data.test_mode,
         })
+    }
+}
+
+impl ForeignFrom<AttemptStatus> for payments_grpc::PaymentStatus {
+    fn foreign_from(status: AttemptStatus) -> Self {
+        match status {
+            AttemptStatus::Charged => Self::Charged,
+            AttemptStatus::Pending => Self::Pending,
+            AttemptStatus::Failure => Self::Failure,
+            AttemptStatus::Authorized => Self::Authorized,
+            AttemptStatus::PartiallyAuthorized => Self::PartiallyAuthorized,
+            AttemptStatus::Started => Self::Started,
+            AttemptStatus::Expired => Self::Expired,
+            AttemptStatus::AuthenticationFailed => Self::AuthenticationFailed,
+            AttemptStatus::AuthenticationPending => Self::AuthenticationPending,
+            AttemptStatus::AuthenticationSuccessful => Self::AuthenticationSuccessful,
+            AttemptStatus::Authorizing => Self::Authorizing,
+            AttemptStatus::CaptureInitiated => Self::CaptureInitiated,
+            AttemptStatus::CaptureFailed => Self::CaptureFailed,
+            AttemptStatus::VoidInitiated => Self::VoidInitiated,
+            AttemptStatus::VoidFailed => Self::VoidFailed,
+            AttemptStatus::Voided => Self::Voided,
+            AttemptStatus::VoidedPostCharge => Self::VoidedPostCapture,
+            AttemptStatus::Unresolved => Self::Unresolved,
+            AttemptStatus::PaymentMethodAwaited => Self::PaymentMethodAwaited,
+            AttemptStatus::ConfirmationAwaited => Self::ConfirmationAwaited,
+            AttemptStatus::DeviceDataCollectionPending => Self::DeviceDataCollectionPending,
+            AttemptStatus::RouterDeclined => Self::RouterDeclined,
+            AttemptStatus::AuthorizationFailed => Self::AuthorizationFailed,
+            AttemptStatus::CodInitiated => Self::CodInitiated,
+            AttemptStatus::AutoRefunded => Self::AutoRefunded,
+            AttemptStatus::PartialCharged => Self::PartialCharged,
+            AttemptStatus::PartialChargedAndChargeable => Self::PartialChargedAndChargeable,
+            AttemptStatus::IntegrityFailure => Self::Failure,
+        }
     }
 }
 
