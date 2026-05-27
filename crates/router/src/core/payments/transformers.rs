@@ -4098,6 +4098,7 @@ where
             cancellation_reason: payment_attempt.cancellation_reason,
             error_code: payment_attempt
                 .error_code
+<source_code>
                 .filter(|code| code != NO_ERROR_CODE),
             error_message: payment_attempt
                 .error_reason
@@ -4466,7 +4467,7 @@ impl ForeignFrom<(storage::PaymentIntent, storage::PaymentAttempt)> for api::Pay
             next_action: None,
             cancellation_reason: None,
             error_code: None,
-            error_message: pa.error_message,
+            error_message: None,
             unified_code: None,
             unified_message: None,
             error_details: None,
@@ -4498,6 +4499,7 @@ impl ForeignFrom<(storage::PaymentIntent, storage::PaymentAttempt)> for api::Pay
             extended_authorization_applied: pa.extended_authorization_applied,
             extended_authorization_last_applied_at: pa.extended_authorization_last_applied_at,
             order_tax_amount: None,
+</source_code>
             connector_mandate_id:None,
             shipping_cost: None,
             card_discovery: pa.card_discovery,
