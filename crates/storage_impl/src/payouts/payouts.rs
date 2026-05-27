@@ -155,7 +155,7 @@ impl<T: DatabaseStore> PayoutsInterface for KVRouterStore<T> {
             payout_id: &this.payout_id,
         };
         let field = format!("po_{}", this.payout_id.get_string_repr());
-        let storage_scheme = Box::pin(decide_storage_scheme::<_, DieselPayouts>(
+let storage_scheme = Box::pin(decide_storage_scheme::<_, DieselPayouts>(
             self,
             storage_scheme,
             Op::Update(key.clone(), &field, None),
@@ -358,7 +358,6 @@ impl<T: DatabaseStore> PayoutsInterface for KVRouterStore<T> {
         &self,
         merchant_id: &common_utils::id_type::MerchantId,
         active_payout_ids: &[common_utils::id_type::PayoutId],
-        profile_id_list: Option<Vec<common_utils::id_type::ProfileId>>,
         connector: Option<Vec<PayoutConnectors>>,
         currency: Option<Vec<storage_enums::Currency>>,
         status: Option<Vec<storage_enums::PayoutStatus>>,
@@ -368,7 +367,6 @@ impl<T: DatabaseStore> PayoutsInterface for KVRouterStore<T> {
             .get_total_count_of_filtered_payouts(
                 merchant_id,
                 active_payout_ids,
-                profile_id_list,
                 connector,
                 currency,
                 status,
@@ -578,7 +576,7 @@ impl<T: DatabaseStore> PayoutsInterface for crate::RouterStore<T> {
     }
 
     #[cfg(all(feature = "v1", feature = "olap"))]
-    #[instrument(skip_all)]
+#[instrument(skip_all)]
     async fn filter_payouts_and_attempts(
         &self,
         merchant_id: &common_utils::id_type::MerchantId,
@@ -783,7 +781,6 @@ impl<T: DatabaseStore> PayoutsInterface for crate::RouterStore<T> {
         &self,
         merchant_id: &common_utils::id_type::MerchantId,
         active_payout_ids: &[common_utils::id_type::PayoutId],
-        profile_id_list: Option<Vec<common_utils::id_type::ProfileId>>,
         connector: Option<Vec<PayoutConnectors>>,
         currency: Option<Vec<storage_enums::Currency>>,
         status: Option<Vec<storage_enums::PayoutStatus>>,
@@ -805,7 +802,6 @@ impl<T: DatabaseStore> PayoutsInterface for crate::RouterStore<T> {
             &conn,
             merchant_id,
             active_payout_ids,
-            profile_id_list,
             connector_strings,
             currency,
             status,
