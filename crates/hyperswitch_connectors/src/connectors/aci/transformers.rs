@@ -41,37 +41,25 @@ use crate::{
 
 type Error = error_stack::Report<errors::ConnectorError>;
 
-trait AttemptStatusMapper {
+trait GetCaptureMethod {
     fn get_capture_method(&self) -> Option<enums::CaptureMethod>;
-
-    fn map_success_status(&self, auto_capture: bool) -> enums::AttemptStatus {
-        if auto_capture {
-            enums::AttemptStatus::Charged
-        } else {
-            enums::AttemptStatus::Authorized
-        }
-    }
 }
 
-impl AttemptStatusMapper for PaymentsAuthorizeData {
+impl GetCaptureMethod for PaymentsAuthorizeData {
     fn get_capture_method(&self) -> Option<enums::CaptureMethod> {
         self.capture_method
     }
 }
 
-impl AttemptStatusMapper for PaymentsSyncData {
+impl GetCaptureMethod for PaymentsSyncData {
     fn get_capture_method(&self) -> Option<enums::CaptureMethod> {
         self.capture_method
     }
 }
 
-impl AttemptStatusMapper for PaymentsCancelData {
+impl GetCaptureMethod for PaymentsCancelData {
     fn get_capture_method(&self) -> Option<enums::CaptureMethod> {
         None
-    }
-
-    fn map_success_status(&self, _auto_capture: bool) -> enums::AttemptStatus {
-        enums::AttemptStatus::Voided
     }
 }
 
@@ -1293,12 +1281,18 @@ pub enum AciPaymentStatus {
     RedirectShopper,
 }
 
-fn map_aci_attempt_status<T: AttemptStatusMapper>(
-    request: &T,
-    item: AciPaymentStatus,
-    auto_capture: bool,
-) -> enums::AttemptStatus {
+fn map_aci_attempt_status(item: AciPaymentStatus, auto_capture: bool) -> enums::AttemptStatus {
     match item {
+        AciPaymentStatus::Succeeded => {
+            if auto_capture {
+                enums::AttemptStatus::Charged
+            } else {
+                enums::AttemptStatus::Authorized
+            }
+        }
+        AciPaymentStatus::Failed => enums::AttemptStatus::Failure,
+        AciPaymentStatus::Pending => enums::AttemptStatus::Authorizing,
+        AciPaymentStatus::RedirectShopper => enums::AttemptStatus::AuthenticationPending,
         AciPaymentStatus::Succeeded => request.map_success_status(auto_capture),
         AciPaymentStatus::Failed => enums::AttemptStatus::Failure,
         AciPaymentStatus::Pending => enums::AttemptStatus::Authorizing,
@@ -1329,7 +1323,7 @@ pub struct AciPaymentsResponse {
     id: String,
     registration_id: Option<Secret<String>>,
     ndc: String,
-    timestamp: String,
+timestamp: String,
     build_number: String,
     pub(super) result: ResultCode,
     pub(super) redirect: Option<AciRedirectionData>,
@@ -1729,6 +1723,7 @@ impl FromStr for AciRefundStatus {
             )))
         }
     }
+}
 }
 
 impl From<AciRefundStatus> for enums::RefundStatus {
