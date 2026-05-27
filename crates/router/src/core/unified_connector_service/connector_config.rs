@@ -62,44 +62,6 @@ pub struct TruelayerMetadata {
     kid: Option<Secret<String>>,
 }
 
-#[derive(Debug, Clone, serde::Deserialize)]
-pub struct PaysafeMetadata {
-    pub account_id: PaysafePaymentMethodDetails,
-}
-
-/// Paysafe payment method details for account_id configuration.
-/// Contains card and ACH account IDs grouped by currency.
-/// This struct is compatible with the UCS Paysafe connector expectations.
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
-pub struct PaysafePaymentMethodDetails {
-    // UCS proto map fields — must always be present in serialized JSON (not Option)
-    /// Card account IDs by currency
-    #[serde(default)]
-    pub card: HashMap<Currency, PaysafeCardAccountId>,
-    /// ACH account IDs by currency
-    #[serde(default)]
-    pub ach: HashMap<Currency, PaysafeAchAccountId>,
-}
-
-/// Paysafe card account ID configuration for a specific currency
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
-pub struct PaysafeCardAccountId {
-    /// Non-3DS account ID
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub no_three_ds: Option<Secret<String>>,
-    /// 3DS account ID
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub three_ds: Option<Secret<String>>,
-}
-
-/// Paysafe ACH account ID configuration for a specific currency
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
-pub struct PaysafeAchAccountId {
-    /// ACH account ID
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub account_id: Option<Secret<String>>,
-}
-
 #[derive(Debug, serde::Deserialize)]
 pub struct PeachpaymentsMetadata {
     client_merchant_reference_id: Secret<String>,
@@ -190,8 +152,7 @@ pub enum ConnectorSpecificConfig {
     Paysafe {
         username: Secret<String>,
         password: Secret<String>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        account_id: Option<PaysafePaymentMethodDetails>,
+        account_id: Option<String>,
     },
     /// Trustpay connector configuration
     Trustpay {
@@ -532,8 +493,7 @@ impl ForeignTryFrom<(Connector, &ConnectorAuthType, Option<&serde_json::Value>)>
     for ConnectorSpecificConfig
 {
     type Error = error_stack::Report<errors::ApiErrorResponse>;
-
-    fn foreign_try_from(
+fn foreign_try_from(
         (connector, auth, metadata): (Connector, &ConnectorAuthType, Option<&serde_json::Value>),
     ) -> Result<Self, Self::Error> {
         let err = |msg: &str| {
@@ -822,19 +782,11 @@ impl ForeignTryFrom<(Connector, &ConnectorAuthType, Option<&serde_json::Value>)>
                 _ => Err(err("Loonio requires BodyKey auth type")),
             },
             Connector::Paysafe => match auth {
-                ConnectorAuthType::BodyKey { api_key, key1 } => {
-                    let paysafe_meta = metadata
-                        .map(|m| {
-                            serde_json::from_value::<PaysafeMetadata>(m.clone())
-                                .map_err(|_| err("Invalid Paysafe metadata format"))
-                        })
-                        .transpose()?;
-                    Ok(Self::Paysafe {
-                        username: api_key.clone(),
-                        password: key1.clone(),
-                        account_id: paysafe_meta.map(|m| m.account_id),
-                    })
-                }
+                ConnectorAuthType::BodyKey { api_key, key1 } => Ok(Self::Paysafe {
+                    username: api_key.clone(),
+                    password: key1.clone(),
+                    account_id: None,
+                }),
                 _ => Err(err("Paysafe requires BodyKey auth type")),
             },
             Connector::Payu => match auth {
