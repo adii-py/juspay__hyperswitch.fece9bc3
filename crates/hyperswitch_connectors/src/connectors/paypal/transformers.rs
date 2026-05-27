@@ -350,6 +350,7 @@ impl TryFrom<&PaypalRouterData<&SdkSessionUpdateRouterData>> for ItemDetails {
             tax: Some(OrderAmount {
                 currency_code: item.router_data.request.currency,
                 value: item.order_tax_amount.clone().ok_or(
+<source_code>
                     errors::ConnectorError::MissingRequiredField {
                         field_name: "order_tax_amount",
                     },
@@ -559,11 +560,10 @@ pub struct PaypalVault {
 }
 #[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct PaypalVaultResponse {
-    id: Option<String>,
+    id: String,
     status: String,
-    customer: Option<CustomerId>,
+    customer: CustomerId,
 }
-
 #[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct CustomerId {
     id: String,
@@ -750,6 +750,7 @@ fn get_payment_source(
     match bank_redirection_data {
         BankRedirectData::Eps { bank_name: _, .. } => Ok(PaymentSourceItem::Eps(RedirectRequest {
             name: item.get_billing_full_name()?,
+</source_code>
             country_code: item.get_billing_country()?,
             experience_context: ContextStruct {
                 return_url: item.request.complete_authorize_url.clone(),
@@ -2449,10 +2450,10 @@ where
                     connector_mandate_id: match item.response.payment_source.clone() {
                         Some(paypal_source) => match paypal_source {
                             PaymentSourceItemResponse::Paypal(paypal_source) => {
-                                paypal_source.attributes.and_then(|attr| attr.vault.id)
+                                paypal_source.attributes.map(|attr| attr.vault.id)
                             }
                             PaymentSourceItemResponse::Card(card) => {
-                                card.attributes.and_then(|attr| attr.vault.id)
+                                card.attributes.map(|attr| attr.vault.id)
                             }
                             PaymentSourceItemResponse::Eps(_)
                             | PaymentSourceItemResponse::Ideal(_) => None,
@@ -2557,6 +2558,7 @@ impl
 impl<F, T>
     ForeignTryFrom<(
         ResponseRouterData<F, PaypalRedirectResponse, T, PaymentsResponseData>,
+</source_code>
         Option<common_enums::PaymentExperience>,
     )> for RouterData<F, T, PaymentsResponseData>
 {
