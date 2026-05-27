@@ -314,7 +314,7 @@ pub enum ConnectorSpecificConfig {
         merchant_key: Secret<String>,
         website: Secret<String>,
         client_id: Option<Secret<String>>,
-    },
+},
     /// Payme connector configuration
     Payme {
         seller_payme_id: Secret<String>,
@@ -517,10 +517,7 @@ pub enum ConnectorSpecificConfig {
         private_key: Option<Secret<String>>,
     },
     /// Imerchantsolutions connector configuration
-    Imerchantsolutions {
-        api_key: Secret<String>,
-        merchant_id: Option<Secret<String>>,
-    },
+    Imerchantsolutions { api_key: Secret<String> },
     /// Sanlam connector configuration
     Sanlam {
         api_key: Secret<String>,
@@ -1218,6 +1215,7 @@ impl ForeignTryFrom<(Connector, &ConnectorAuthType, Option<&serde_json::Value>)>
                     api_key: api_key.clone(),
                     merchant_account: key1.clone(),
                     api_secret: api_secret.clone(),
+<source_code>
                 }),
                 _ => Err(err("Wellsfargo requires SignatureKey auth type")),
             },
@@ -1424,11 +1422,6 @@ impl ForeignTryFrom<(Connector, &ConnectorAuthType, Option<&serde_json::Value>)>
             Connector::Imerchantsolutions => match auth {
                 ConnectorAuthType::HeaderKey { api_key } => Ok(Self::Imerchantsolutions {
                     api_key: api_key.clone(),
-                    merchant_id: None,
-                }),
-                ConnectorAuthType::BodyKey { api_key, key1 } => Ok(Self::Imerchantsolutions {
-                    api_key: api_key.clone(),
-                    merchant_id: Some(key1.clone()),
                 }),
                 _ => Err(err("Imerchantsolutions requires HeaderKey auth type")),
             },
@@ -1480,3 +1473,4 @@ pub fn build_connector_config_header(
 
     Ok(Some(config_string))
 }
+</source_code>
