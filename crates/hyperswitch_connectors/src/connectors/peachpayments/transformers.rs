@@ -450,7 +450,7 @@ impl
         (item, token_data): (
             &PeachpaymentsRouterData<&PaymentsAuthorizeRouterData>,
             NetworkTokenData,
-        ),
+),
     ) -> Result<Self, Self::Error> {
         let amount_in_cents = item.amount;
 
@@ -678,15 +678,11 @@ impl
             None
         };
 
-        let cof_data = if item.router_data.request.is_cit_mandate_payment() {
-            Some(CardOnFileData {
-                cof_type: CofType::Adhoc,
-                source: CofSource::Cit,
-                mode: CofMode::Initial,
-            })
-        } else {
-            None
-        };
+        let cof_data = Some(CardOnFileData {
+            _type: CofType::Adhoc,
+            source: CofSource::Mit,
+            mode: CofMode::Subsequent,
+        });
 
         let ecommerce_data =
             EcommercePaymentOnlyTransactionData::Card(EcommerceCardPaymentOnlyTransactionData {
