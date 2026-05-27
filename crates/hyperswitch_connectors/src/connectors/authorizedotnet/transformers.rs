@@ -1151,6 +1151,7 @@ impl
                     address: get_address_line(&address.line1, &address.line2, &address.line3),
                     city: address.city.clone(),
                     state: address.state.clone(),
+<source_code>
                     zip: address.zip.clone(),
                     country: address.country,
                 }),
@@ -1354,7 +1355,7 @@ fn get_payment_status(
             enums::AttemptStatus::Failure
         }
         AuthorizedotnetPaymentStatus::RequiresAction => enums::AttemptStatus::AuthenticationPending,
-        AuthorizedotnetPaymentStatus::HeldForReview => enums::AttemptStatus::Unresolved,
+        AuthorizedotnetPaymentStatus::HeldForReview => enums::AttemptStatus::Pending,
     }
 }
 
@@ -1551,6 +1552,7 @@ impl<F, T>
                 ));
                 let error = transaction_response.errors.as_ref().and_then(|errors| {
                     errors.iter().next().map(|error| ErrorResponse {
+</source_code>
                         code: error.error_code.clone(),
                         message: error.error_text.clone(),
                         reason: Some(error.error_text.clone()),
@@ -1733,7 +1735,7 @@ struct RefundTransactionRequest {
 #[serde(rename_all = "camelCase")]
 pub struct AuthorizedotnetRefundRequest {
     merchant_authentication: AuthorizedotnetAuthType,
-    transaction_request: RefundTransactionRequest,
+transaction_request: RefundTransactionRequest,
 }
 
 #[derive(Debug, Serialize)]
@@ -1936,8 +1938,6 @@ pub enum SyncStatus {
     GeneralError,
     #[serde(rename = "FDSPendingReview")]
     FDSPendingReview,
-    #[serde(rename = "FDSAuthorizedPendingReview")]
-    FDSAuthorizedPendingReview,
 }
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -1989,12 +1989,9 @@ impl From<SyncStatus> for enums::AttemptStatus {
             SyncStatus::Voided => Self::Voided,
             SyncStatus::CouldNotVoid => Self::VoidFailed,
             SyncStatus::GeneralError => Self::Failure,
-            SyncStatus::RefundSettledSuccessfully | SyncStatus::RefundPendingSettlement => {
-                Self::Charged
-            }
-            SyncStatus::FDSPendingReview | SyncStatus::FDSAuthorizedPendingReview => {
-                Self::Unresolved
-            }
+            SyncStatus::RefundSettledSuccessfully
+            | SyncStatus::RefundPendingSettlement
+            | SyncStatus::FDSPendingReview => Self::Pending,
         }
     }
 }
