@@ -1216,7 +1216,7 @@ impl RequiredFields {
                                     RequiredField::BillingPhoneCountryCode,
                                 ],
                             ),
-                        ),
+),
                         (
                             Connector::Phonepe,
                             fields(
@@ -1504,10 +1504,6 @@ fn get_cards_required_fields() -> HashMap<Connector, RequiredFieldFinal> {
         (Connector::Finix, fields(vec![], vec![], card_basic())),
         (Connector::Fiserv, fields(vec![], card_basic(), vec![])),
         (
-            Connector::Fiservcommercehub,
-            fields(vec![], vec![], card_with_name()),
-        ),
-        (
             Connector::Fiuu,
             fields(
                 vec![
@@ -1616,6 +1612,33 @@ fn get_cards_required_fields() -> HashMap<Connector, RequiredFieldFinal> {
             Connector::Novalnet,
             fields(
                 vec![],
+                vec![],
+                [card_with_name(), vec![RequiredField::BillingAddressZip]].concat(),
+            ),
+        ),
+        (Connector::Nuvei, fields(vec![], vec![], card_basic())),
+        (Connector::Paybox, fields(vec![], vec![], card_basic())),
+        (Connector::Payme, fields(vec![], vec![], card_basic())),
+        (Connector::Payone, fields(vec![], vec![], card_basic())),
+        (Connector::Paypal, fields(vec![], vec![], card_basic())),
+        (Connector::Payu, fields(vec![], vec![], card_basic())),
+        (Connector::Powertranz, fields(vec![], vec![], card_basic())),
+        (Connector::Prophetpay, fields(vec![], vec![], card_basic())),
+        (Connector::Rapyd, fields(vec![], vec![], card_basic())),
+        (Connector::Shift4, fields(vec![], vec![], card_basic())),
+        (Connector::Square, fields(vec![], vec![], card_basic())),
+        (Connector::Stax, fields(vec![], vec![], card_basic())),
+        (Connector::Stripe, fields(vec![], vec![], card_basic())),
+        (Connector::Trustpay, fields(vec![], vec![], card_basic())),
+        (Connector::Tsys, fields(vec![], vec![], card_basic())),
+        (Connector::Volt, fields(vec![], vec![], card_basic())),
+        (Connector::Wellsfargo, fields(vec![], vec![], card_basic())),
+        (Connector::Worldline, fields(vec![], vec![], card_basic())),
+        (Connector::Worldpay, fields(vec![], vec![], card_basic())),
+        (Connector::Zen, fields(vec![], vec![], card_basic())),
+        (Connector::Zsl, fields(vec![], vec![], card_basic())),
+    ])
+}
                 vec![],
                 [
                     vec![
