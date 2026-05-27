@@ -9,7 +9,7 @@ use hyperswitch_domain_models::{
     router_data::{ConnectorAuthType, ErrorResponse, RouterData},
     router_flow_types::refunds::{Execute, RSync},
     router_request_types::{RefundsData, ResponseId},
-    router_response_types::{PaymentsResponseData, RefundsResponseData},
+router_response_types::{PaymentsResponseData, RefundsResponseData},
     types::{
         PaymentsAuthorizeRouterData, PaymentsCancelRouterData, PaymentsCaptureRouterData,
         RefundsRouterData,
@@ -220,7 +220,6 @@ pub struct NetworkTokenDetails {
     pub expiry_year: Secret<String>,
     pub expiry_month: Secret<String>,
     pub cryptogram: Option<Secret<String>>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub eci: Option<String>,
     pub scheme: Option<CardNetworkLowercase>,
 }
