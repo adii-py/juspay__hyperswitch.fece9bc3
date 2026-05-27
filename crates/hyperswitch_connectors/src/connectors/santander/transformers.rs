@@ -1938,7 +1938,7 @@ where
             SantanderUpdateMetadataResponse,
             PaymentsUpdateMetadataData,
             PaymentsResponseData,
-        >,
+>,
     ) -> Result<Self, Self::Error> {
         let status = if item.http_code == 200 {
             common_enums::PaymentResourceUpdateStatus::Success
@@ -2215,14 +2215,11 @@ impl
             RetryPolicy::NaoPermite
         };
 
-        let billing_full_name = item.get_optional_billing_full_name();
-        let request_customer_name = item.request.customer_name.clone();
-        let customer_name = billing_full_name
-            .clone()
-            .or(request_customer_name.clone())
+        let customer_name = item
+            .get_optional_billing_full_name()
+            .or(item.request.customer_name.clone())
             .ok_or(errors::ConnectorError::MissingRequiredField {
-                field_name:
-                    "billing.address.first_name or billing.address.last_name or customer.name",
+                field_name: "customer_name",
             })?;
 
         let (cpf, cnpj) = item
