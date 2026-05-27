@@ -1736,7 +1736,7 @@ impl<F: Clone> PostUpdateTracker<F, PaymentData<F>, types::SetupMandateRequestDa
         .await?;
 
         payment_data.payment_method_info = if let Some(payment_method_id) = &payment_method_id {
-            match state
+match state
                 .store
                 .find_payment_method(
                     platform.get_provider().get_key_store(),
@@ -2034,8 +2034,6 @@ async fn payment_response_update_tracker<F: Clone, T: types::Capturable>(
             additional_payment_method_data_intermediate,
         )
         .await?;
-
-    payment_data.whole_connector_response = router_data.raw_connector_response.clone();
 
     let payment_method_status = router_data.payment_method_status;
 
