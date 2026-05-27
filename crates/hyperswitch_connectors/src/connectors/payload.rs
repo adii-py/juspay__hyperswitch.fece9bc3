@@ -249,7 +249,7 @@ impl ConnectorCommon for Payload {
         res: Response,
         event_builder: Option<&mut ConnectorEvent>,
     ) -> CustomResult<ErrorResponse, errors::ConnectorError> {
-        let response: responses::PayloadErrorResponse = res
+let response: responses::PayloadErrorResponse = res
             .response
             .parse_struct("PayloadErrorResponse")
             .change_context(errors::ConnectorError::ResponseDeserializationFailed)?;
@@ -506,13 +506,10 @@ impl ConnectorIntegration<PSync, PaymentsSyncData, PaymentsResponseData> for Pay
     fn get_headers(
         &self,
         req: &PaymentsSyncRouterData,
-        _connectors: &Connectors,
+        connectors: &Connectors,
     ) -> CustomResult<Vec<(String, hyperswitch_masking::Maskable<String>)>, errors::ConnectorError>
     {
-        let mut header = Vec::new();
-        let mut api_key = self.get_auth_header(&req.connector_auth_type)?;
-        header.append(&mut api_key);
-        Ok(header)
+        self.build_headers(req, connectors)
     }
 
     fn get_content_type(&self) -> &'static str {
@@ -758,6 +755,7 @@ impl ConnectorIntegration<PostCaptureVoid, PaymentsCancelPostCaptureData, Paymen
 {
     fn get_headers(
         &self,
+<source_code>
         req: &PaymentsCancelPostCaptureRouterData,
         connectors: &Connectors,
     ) -> CustomResult<Vec<(String, hyperswitch_masking::Maskable<String>)>, errors::ConnectorError>
@@ -1158,6 +1156,7 @@ impl webhooks::IncomingWebhook for Payload {
     ) -> CustomResult<Box<dyn hyperswitch_masking::ErasedMaskSerialize>, errors::ConnectorError>
     {
         let webhook_body: responses::PayloadWebhookEvent = request
+</source_code>
             .body
             .parse_struct("PayloadWebhookEvent")
             .change_context(errors::ConnectorError::WebhookResourceObjectNotFound)?;
