@@ -10,7 +10,6 @@ use hyperswitch_domain_models::{
         ApplePayWalletData, BankRedirectData, Card, GooglePayWalletData, NetworkTokenData,
         PayLaterData, PaymentMethodData, SamsungPayWalletData, WalletData,
     },
-    payment_methods::storage_enums::MitCategory,
     router_data::{ConnectorAuthType, ErrorResponse, PaymentMethodToken, RouterData},
     router_flow_types::SetupMandate,
     router_request_types::{
@@ -355,7 +354,7 @@ impl
         // Decrypted flow — extract DPAN/cryptogram/ECI and use tokenAccount.*
         let google_pay_data = get_google_pay_data(google_pay_wallet_data, payment_method_token)?;
 
-        let payment_brand = parse_wallet_card_network(&google_pay_wallet_data.info.card_network)
+let payment_brand = parse_wallet_card_network(&google_pay_wallet_data.info.card_network)
             .ok_or(errors::ConnectorError::MissingRequiredField {
                 field_name: "google_pay.info.card_network",
             })?;
@@ -833,8 +832,6 @@ pub enum InstructionMode {
 #[serde(rename_all = "UPPERCASE")]
 pub enum InstructionType {
     Unscheduled,
-    Recurring,
-    Installment,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -857,14 +854,10 @@ pub struct Instruction {
     #[serde(rename = "standingInstruction.source")]
     source: InstructionSource,
 
-    #[serde(rename = "standingInstruction.initialTransactionId")]
-    #[serde(skip_serializing_if = "Option::is_none")]
-    initial_transaction_id: Option<String>,
-
     create_registration: Option<bool>,
 }
 
-#[derive(Debug, Clone, Eq, PartialEq, Serialize)]
+#[derive(Debug, Clone, Serialize)]
 pub struct BankDetails {
     #[serde(rename = "bankAccount.holder")]
     pub account_holder: Secret<String>,
@@ -1169,29 +1162,13 @@ fn get_instruction_details(
             mode: InstructionMode::Initial,
             transaction_type: InstructionType::Unscheduled,
             source: InstructionSource::CardholderInitiatedTransaction,
-            initial_transaction_id: None,
             create_registration: Some(true),
         });
     } else if item.router_data.request.mandate_id.is_some() {
-        let initial_transaction_id = item
-            .router_data
-            .request
-            .get_connector_mandate_request_reference_id()
-            .ok();
-
-        let transaction_type = match item.router_data.request.mit_category.as_ref() {
-            Some(MitCategory::Installment) => InstructionType::Installment,
-            Some(MitCategory::Recurring) => InstructionType::Recurring,
-            Some(MitCategory::Unscheduled) | Some(MitCategory::Resubmission) | None => {
-                InstructionType::Unscheduled
-            }
-        };
-
         return Some(Instruction {
             mode: InstructionMode::Repeated,
-            transaction_type,
+            transaction_type: InstructionType::Unscheduled,
             source: InstructionSource::MerchantInitiatedTransaction,
-            initial_transaction_id,
             create_registration: None,
         });
     }
@@ -1425,7 +1402,7 @@ where
                 connector_mandate_id: Some(id.expose()),
                 payment_method_id: None,
                 mandate_metadata: None,
-                connector_mandate_request_reference_id: Some(item.response.id.clone()),
+                connector_mandate_request_reference_id: None,
             });
 
         let status = if redirection_data.is_some() {
