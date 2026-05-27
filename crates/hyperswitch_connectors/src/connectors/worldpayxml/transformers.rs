@@ -1251,7 +1251,7 @@ impl TryFrom<&WorldpayxmlRouterData<&PaymentsAuthorizeRouterData>> for PaymentSe
             .get_optional_billing()
             .and_then(get_address_details);
         let shipping_address = item
-            .router_data
+.router_data
             .get_optional_shipping()
             .and_then(get_address_details);
 
@@ -1514,7 +1514,7 @@ fn get_attempt_status(
     match last_event {
         LastEvent::Authorised => {
             if is_auto_capture {
-                Ok(common_enums::AttemptStatus::Charged)
+                Ok(common_enums::AttemptStatus::Pending)
             } else if previous_status == Some(&common_enums::AttemptStatus::CaptureInitiated)
                 && !is_auto_capture
             {
@@ -1558,10 +1558,11 @@ fn get_attempt_status_for_setup_mandate(
 
 fn get_refund_status(last_event: LastEvent) -> Result<enums::RefundStatus, errors::ConnectorError> {
     match last_event {
-        LastEvent::Refunded | LastEvent::RefundedByMerchant => Ok(enums::RefundStatus::Success),
-        LastEvent::SentForRefund | LastEvent::RefundRequested | LastEvent::SentForFastRefund => {
-            Ok(enums::RefundStatus::Pending)
-        }
+        LastEvent::Refunded => Ok(enums::RefundStatus::Success),
+        LastEvent::SentForRefund
+        | LastEvent::RefundRequested
+        | LastEvent::SentForFastRefund
+        | LastEvent::RefundedByMerchant => Ok(enums::RefundStatus::Pending),
         LastEvent::RefundFailed => Ok(enums::RefundStatus::Failure),
         LastEvent::Captured | LastEvent::Settled => Ok(enums::RefundStatus::Pending),
         _ => Err(errors::ConnectorError::UnexpectedResponseError(
