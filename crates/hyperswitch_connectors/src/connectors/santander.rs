@@ -1030,7 +1030,7 @@ impl ConnectorIntegration<Authorize, PaymentsAuthorizeData, PaymentsResponseData
                     match &req
                         .request
                         .feature_metadata
-                        .as_ref()
+.as_ref()
                         .and_then(|f| f.pix_additional_details.as_ref())
                     {
                         Some(api_models::payments::PixAdditionalDetails::Immediate(_immediate)) => {
@@ -1266,11 +1266,11 @@ impl ConnectorIntegration<PSync, PaymentsSyncData, PaymentsResponseData> for San
             );
 
         if is_journey_2_cit {
-            let mandate_id = req
-                .request
-                .connector_mandate_id
-                .clone()
-                .ok_or(errors::ConnectorError::MissingConnectorMandateID)?;
+            let mandate_id = req.request.connector_reference_id.as_ref().ok_or(
+                errors::ConnectorError::MissingRequiredField {
+                    field_name: "connector_reference_id for Journey 2 CIT",
+                },
+            )?;
             // Journey 2 CIT flow
             Ok(format!(
                 "{}api/v1/rec/{}",
@@ -1309,8 +1309,14 @@ impl ConnectorIntegration<PSync, PaymentsSyncData, PaymentsResponseData> for San
                             None => {
                                 let mandate_id = req
                                     .request
-                                    .connector_mandate_id
-                                    .clone()
+                                    .mandate_id
+                                    .as_ref()
+                                    .and_then(|ids| match &ids.mandate_reference_id {
+                                        Some(api_models::payments::MandateReferenceId::ConnectorMandateId(
+                                            connector_mandate_ids,
+                                        )) => connector_mandate_ids.get_connector_mandate_id(),
+                                        _ => None,
+                                    })
                                     .ok_or(errors::ConnectorError::MissingConnectorMandateID)?;
                                 Ok(format!(
                                     "{}api/v1/rec/{}",
@@ -1324,7 +1330,7 @@ impl ConnectorIntegration<PSync, PaymentsSyncData, PaymentsResponseData> for San
                     Some(enums::PaymentMethodType::PixAutomaticoPush) => {
                         let mandate_id = req
                             .request
-                            .connector_mandate_id
+                            .connector_reference_id
                             .clone()
                             .ok_or(errors::ConnectorError::MissingConnectorMandateID)?;
                         Ok(format!(
@@ -1494,6 +1500,7 @@ impl ConnectorIntegration<PSync, PaymentsSyncData, PaymentsResponseData> for San
     ) -> CustomResult<ErrorResponse, errors::ConnectorError> {
         self.build_error_response(res, event_builder)
     }
+}
 }
 
 impl ConnectorIntegration<Capture, PaymentsCaptureData, PaymentsResponseData> for Santander {
@@ -1901,7 +1908,7 @@ impl ConnectorIntegration<RSync, RefundsData, RefundsResponseData> for Santander
             Some(metadata) => match metadata.get("end_to_end_id") {
                 Some(val) => val.as_str().map(|id| id.to_string()),
                 None => None,
-            },
+},
             None => None,
         }
         .ok_or_else(|| errors::ConnectorError::MissingRequiredField {
@@ -2131,13 +2138,8 @@ impl ConnectorSpecifications for Santander {
         current_flow: Option<CurrentFlowInfo>,
     ) -> bool {
         match current_flow {
-            // Journey 2/3/4 CIT
-            Some(CurrentFlowInfo::SetupMandate { request_data, .. }) => {
-                matches!(
-                    request_data.payment_method_type,
-                    Some(enums::PaymentMethodType::PixAutomaticoQr)
-                )
-            }
+            // Journey 1/2/3/4 CIT
+            Some(CurrentFlowInfo::SetupMandate { .. }) => true,
             Some(CurrentFlowInfo::CompleteAuthorize { .. })
             | Some(CurrentFlowInfo::Authorize { .. })
             | Some(CurrentFlowInfo::Psync { .. })

@@ -159,14 +159,12 @@ impl
             .unwrap_or(AttemptStatus::Pending);
         let resource_id =
             ResponseId::ConnectorTransactionId(item.data.connector_request_reference_id.clone());
-        let connector_response_reference_id = Some(item.response.id_solic_rec.clone().expose());
+        let connector_response_reference_id = Some(item.response.id_rec.clone().expose());
         let mandate_reference = Some(MandateReference {
             connector_mandate_id: Some(item.response.id_rec.clone().expose()),
             payment_method_id: None,
             mandate_metadata: None,
-            connector_mandate_request_reference_id: Some(
-                item.response.id_solic_rec.clone().expose(),
-            ),
+            connector_mandate_request_reference_id: Some(item.response.id_solic_rec.expose()),
         });
 
         Ok(Self {
@@ -234,6 +232,7 @@ impl
         }));
         let resource_id =
             ResponseId::ConnectorTransactionId(item.data.connector_request_reference_id.clone());
+        let connector_response_reference_id = Some(item.response.id_rec.clone().expose());
 
         Ok(Self {
             status,
@@ -243,7 +242,7 @@ impl
                 mandate_reference,
                 connector_metadata,
                 network_txn_id: None,
-                connector_response_reference_id: None,
+                connector_response_reference_id,
                 incremental_authorization_allowed: None,
                 authentication_data: None,
                 charges: None,
@@ -439,6 +438,7 @@ impl TryFrom<(&RefreshTokenRouterData, &SantanderMetadataObject)> for SantanderA
                 Ok((
                     boleto_mca_metadata.client_id.clone(),
                     boleto_mca_metadata.client_secret.clone(),
+                ))
                 ))
             }
             _ => Err(error_stack::report!(errors::ConnectorError::NotSupported {
@@ -1016,7 +1016,7 @@ impl TryFrom<&SantanderRouterData<&PaymentsAuthorizeRouterData>>
             .ok_or(errors::ConnectorError::MissingRequiredField {
             field_name:
                 "connector_metadata.santander.pix_automatico.mit.receiver_details.account_number",
-        })?;
+})?;
 
         let account_type =
             receiver_details
@@ -1277,36 +1277,21 @@ impl<F, T> TryFrom<ResponseRouterData<F, SantanderPaymentsSyncResponse, T, Payme
                                     .change_context(errors::ConnectorError::ParsingFailed)
                             })
                             .transpose()?;
-                        // Preserve existing `TransactionResponse` fields and only update `resource_id` and `connector_metadata`
-                        let response = match item.data.response.clone() {
-                            Ok(PaymentsResponseData::TransactionResponse {
-                                redirection_data,
-                                mandate_reference,
-                                network_txn_id,
-                                connector_response_reference_id,
-                                incremental_authorization_allowed,
-                                authentication_data,
-                                charges,
-                                ..
-                            }) => Ok(PaymentsResponseData::TransactionResponse {
+                        Ok(Self {
+                            status: AttemptStatus::from(pix_data.status),
+                            response: Ok(PaymentsResponseData::TransactionResponse {
                                 resource_id: ResponseId::ConnectorTransactionId(
                                     pix_data.txid.clone(),
                                 ),
-                                redirection_data,
-                                mandate_reference,
+                                redirection_data: Box::new(None),
+                                mandate_reference: Box::new(None),
                                 connector_metadata,
-                                network_txn_id,
-                                connector_response_reference_id,
-                                incremental_authorization_allowed,
-                                authentication_data,
-                                charges,
+                                network_txn_id: None,
+                                connector_response_reference_id: None,
+                                incremental_authorization_allowed: None,
+                                authentication_data: None,
+                                charges: None,
                             }),
-                            other => other,
-                        };
-
-                        Ok(Self {
-                            status: AttemptStatus::from(pix_data.status),
-                            response,
                             ..item.data
                         })
                     }
@@ -1527,7 +1512,7 @@ impl<F, T> TryFrom<ResponseRouterData<F, SantanderPaymentsResponse, T, PaymentsR
                         })),
                         connector_metadata: None,
                         network_txn_id: None,
-                        connector_response_reference_id: None,
+                        connector_response_reference_id: Some(cobr_data.id_rec.clone().expose()),
                         incremental_authorization_allowed: None,
                         authentication_data: None,
                         charges: None,
@@ -2072,7 +2057,7 @@ fn get_boleto_additional_fields_from_connector_metadata(
     metadata
         .and_then(|m| m.santander)
         .and_then(|s| s.boleto)
-        .map(|b| {
+.map(|b| {
             let fine = b.penalties.as_ref().and_then(|p| p.fixed_penalty.as_ref());
             let fine_quantity_days = fine.and_then(|f| f.grace_period_days.map(|d| d.to_string()));
             let fine_percentage = fine.and_then(|f| f.value.clone());
@@ -2362,6 +2347,12 @@ impl<F>
             PaymentsResponseData,
         >,
     ) -> Result<Self, Self::Error> {
+        if !matches!(router_env::env::which(), router_env::env::Env::Production) {
+            router_env::logger::info!(
+                "Santander Recurrence Id: {:?}",
+                item.response.id_rec.clone().expose()
+            );
+        }
         Ok(Self {
             status: AttemptStatus::from(item.response.status.clone()),
             response: Ok(PaymentsResponseData::TransactionResponse {

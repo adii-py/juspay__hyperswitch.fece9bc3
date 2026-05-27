@@ -794,6 +794,7 @@ pub async fn construct_payment_router_data_for_capture<'a>(
         .transpose()
         .change_context(errors::ApiErrorResponse::InternalServerError)
         .attach_printable(
+<source_code>
             "Invalid global customer generated, not able to convert to reference id",
         )?;
 
@@ -997,7 +998,6 @@ pub async fn construct_router_data_for_psync<'a>(
         connector_reference_id: attempt.connector_response_reference_id.clone(),
         setup_future_usage: Some(payment_intent.setup_future_usage),
         feature_metadata: None,
-        connector_mandate_id: None,
     };
 
     // TODO: evaluate the fields in router data, if they are required or not
@@ -1194,6 +1194,7 @@ pub async fn construct_router_data_for_cancel<'a>(
         .clone()
         .ok_or(errors::ApiErrorResponse::InternalServerError)
         .attach_printable("connector_request_reference_id not found in payment_attempt")?;
+</source_code>
 
     let request = types::PaymentsCancelData {
         amount: Some(attempt.amount_details.get_net_amount().get_amount_as_i64()),
@@ -5071,8 +5072,7 @@ impl<F: Clone> TryFrom<PaymentAdditionalData<'_, F>> for types::PaymentsAuthoriz
             .attach_printable_lazy(|| {
                 format!("unable to parse connector name {connector_name:?}")
             })?;
-
-        let connector_testing_data = connector_metadata
+let connector_testing_data = connector_metadata
             .and_then(|cm| match connector {
                 api_models::enums::Connector::Adyen => cm
                     .adyen
@@ -5276,11 +5276,6 @@ impl<F: Clone> TryFrom<PaymentAdditionalData<'_, F>> for types::PaymentsSyncData
                 .setup_future_usage_applied
                 .or(payment_data.payment_intent.setup_future_usage),
             feature_metadata,
-            connector_mandate_id: payment_data
-                .payment_attempt
-                .connector_mandate_detail
-                .as_ref()
-                .and_then(|d| d.get_connector_mandate_id()),
         })
     }
 }
