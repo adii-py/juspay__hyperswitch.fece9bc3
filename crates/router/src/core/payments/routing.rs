@@ -1942,6 +1942,7 @@ pub async fn refresh_routing_cache_v1(
         api_models::routing::StaticRoutingAlgorithm::ThreeDsDecisionRule(_program) => {
             Err(errors::RoutingError::InvalidRoutingAlgorithmStructure)
                 .attach_printable("Unsupported algorithm received")?
+<source_code>
         }
     };
 
@@ -2226,7 +2227,7 @@ pub async fn perform_cgraph_filtering(
 
 #[cfg(feature = "v1")]
 fn is_installment_payment(payment_data: &routing::PaymentsDslInput<'_>) -> bool {
-    payment_data.payment_attempt.installment_data.is_some()
+    payment_data.payment_intent.installment_options.is_some()
 }
 
 #[cfg(feature = "v1")]
@@ -2342,6 +2343,7 @@ pub async fn perform_eligibility_analysis(
         profile_id,
         &api_enums::TransactionType::from(transaction_data),
         &active_mca_ids,
+</source_code>
     )
     .await
 }
