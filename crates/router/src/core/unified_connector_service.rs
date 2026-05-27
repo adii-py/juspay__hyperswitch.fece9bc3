@@ -189,7 +189,7 @@ pub async fn set_access_token_for_ucs(
         access_token_expiry_after_modification = modified_access_token.expires,
         merchant_id = ?merchant_id,
         connector_name = connector_name,
-        merchant_connector_id_or_connector_name = merchant_connector_id_or_connector_name
+merchant_connector_id_or_connector_name = merchant_connector_id_or_connector_name
     );
 
     if let Err(access_token_set_error) = state
@@ -380,14 +380,12 @@ where
             | CallConnectorAction::HandleResponseWithoutBuildRequest
             | CallConnectorAction::Avoid
             | CallConnectorAction::StatusUpdate { .. } => {
-                // If a rollout config key exists use its execution mode,
-                // otherwise default to Shadow so all traffic mirrors through UCS.
-                let execution_mode = if rollout_result.should_execute {
-                    rollout_result.execution_mode
-                } else {
-                    ExecutionMode::Shadow
-                };
-                decide_execution_path(connector_integration_type, previous_gateway, execution_mode)?
+                // UCS is enabled, call decide function
+                decide_execution_path(
+                    connector_integration_type,
+                    previous_gateway,
+                    rollout_result.execution_mode,
+                )?
             }
         }
     };
