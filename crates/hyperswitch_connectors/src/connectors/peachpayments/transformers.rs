@@ -7,7 +7,7 @@ use error_stack::ResultExt;
 use hyperswitch_domain_models::{
     payment_method_data::{Card, CardWithLimitedDetails, NetworkTokenData, PaymentMethodData},
     router_data::{ConnectorAuthType, ErrorResponse, RouterData},
-    router_flow_types::refunds::{Execute, RSync},
+router_flow_types::refunds::{Execute, RSync},
     router_request_types::{RefundsData, ResponseId},
     router_response_types::{PaymentsResponseData, RefundsResponseData},
     types::{
@@ -170,7 +170,7 @@ pub enum DccMode {
     OptOutDcc,
 }
 
-#[derive(Debug, Serialize, PartialEq)]
+#[derive(Debug, Serialize, Deserialize, PartialEq)]
 #[serde(untagged)]
 pub enum EcommercePaymentOnlyTransactionData {
     Card(EcommerceCardPaymentOnlyTransactionData),
@@ -220,7 +220,6 @@ pub struct NetworkTokenDetails {
     pub expiry_year: Secret<String>,
     pub expiry_month: Secret<String>,
     pub cryptogram: Option<Secret<String>>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub eci: Option<String>,
     pub scheme: Option<CardNetworkLowercase>,
 }
@@ -407,6 +406,12 @@ impl TryFrom<&PeachpaymentsRouterData<&PaymentsCancelRouterData>> for Peachpayme
             currency_code: item.router_data.request.currency.ok_or(
                 errors::ConnectorError::MissingRequiredField {
                     field_name: "Currency",
+                },
+            )?,
+        };
+        Ok(Self { amount })
+    }
+}
                 },
             )?,
             display_amount: None,
