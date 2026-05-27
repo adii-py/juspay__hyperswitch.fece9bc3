@@ -136,8 +136,7 @@ pub struct PaymentMethodCreate {
     /// You can specify up to 50 keys, with key names up to 40 characters long and values up to 500 characters long. Metadata is useful for storing additional, structured information on an object.
     #[schema(value_type = Option<Object>,example = json!({ "city": "NY", "unit": "245" }))]
     pub metadata: Option<pii::SecretSerdeValue>,
-
-    /// The unique identifier of the customer.
+/// The unique identifier of the customer.
     #[schema(
         min_length = 32,
         max_length = 64,
@@ -355,7 +354,6 @@ pub struct PaymentsMandateReferenceRecord {
     pub original_payment_authorized_amount: Option<i64>,
     pub original_payment_authorized_currency: Option<common_enums::Currency>,
     pub connector_customer_id: Option<String>,
-    pub connector_mandate_request_reference_id: Option<String>,
 }
 
 #[derive(Debug, Clone, serde::Deserialize, serde::Serialize)]
@@ -3580,7 +3578,6 @@ pub struct PaymentMethodRecord {
     pub nick_name: Option<hyperswitch_masking::Secret<String>>,
     pub payment_instrument_id: Option<hyperswitch_masking::Secret<String>>,
     pub connector_customer_id: Option<String>,
-    pub connector_mandate_request_reference_id: Option<String>,
     // Card fields are optional to support non-card CSV rows (e.g., ACH bank debit).
     // For card rows these will still be populated normally from the CSV columns.
     #[serde(default)]
@@ -3785,7 +3782,6 @@ impl PaymentMethodRecord {
         }
     }
 }
-
 #[cfg(feature = "v1")]
 type PaymentMethodMigrationResponseType = (
     Result<PaymentMethodMigrateResponse, String>,
